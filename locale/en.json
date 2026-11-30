@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Remote token",
+    "description": "Serves the current launch-token login URL over an authenticated HTTP route so a reverse-proxied session can log in."
+  }
+}

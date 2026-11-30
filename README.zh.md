@@ -1,0 +1,131 @@
+# dsh-remote-token
+
+在 **设置 → 远程访问** 里显示当前的 DeepSeek Harness 网页登录链接，并可以直接在页面上配置反向代理所需的公网域名与信任主机，不必手改 YAML。
+
+## 解决什么问题
+
+DSH **每次启动都会重新生成一个 launch token**，并且只通过它自己打开的 URL 交给浏览器。如果你通过 frp、Cloudflare Tunnel 或 nginx 访问，那个 URL 根本到不了你手上，于是即便进程是你自己起的，也登不进去。
+
+`dsh web` 会在终端打印带 token 的地址。**桌面端不会** —— 它直接把 URL 交给浏览器，不留任何可见痕迹。这个插件把链接放到你能复制的地方。
+
+## 安装
+
+从 GitHub 安装：
+
+```bash
+dsh plugin --profile <profile> add github:chansanya/dsh-remote-token
+```
+
+或者用本地目录：
+
+```bash
+git clone https://github.com/chansanya/dsh-remote-token.git
+dsh plugin --profile <profile> add ./dsh-remote-token
+```
+
+插件是纯 JavaScript，没有构建步骤，因此不会触发 pnpm 的构建审批提示。
+
+装完后打开 设置 → 远程访问。
+
+## 页面显示什么
+
+- **本机登录地址** —— `http://127.0.0.1:<端口>/?token=<令牌>`，一键复制
+- **远程登录地址** —— 用你配置的公网域名拼出
+- **令牌** —— 单独列出，方便贴到别的客户端
+
+在浏览器里打开一次地址，服务端会签发一个有效期为 `cookieMaxAgeDays`（默认 30 天）的签名 cookie，之后再访问就不需要 token 了。
+
+### 修改部署配置
+
+同一个页面还能改两个 profile 配置，通过 DSH 的配置编辑器写入，不会破坏你 patch 文件里的其他内容：
+
+| 字段 | 含义 |
+|---|---|
+| **公网域名** | 反向代理对外使用的域名，例如 `dsh.example.com`。只写主机名，不带协议和路径。 |
+| **信任的主机** | `/api` 栅栏接受的 authority，每行一个。必须包含你的公网域名，否则页面能打开但所有接口返回 403。 |
+
+保存后会重新挂载 `dsh-remote-token` 与 `connection` 两个条目，无需重启进程即可生效。
+
+## 令牌是怎么到达页面的
+
+两条互相独立的路径，因为只用一条不够：
+
+1. **首页注入。** Host 每次渲染 `index.html` 时写入 `globalThis.__DSH_REMOTE_ACCESS_LINK__`。没有额外开销，但只在文档加载时执行 —— 而 Electron 窗口可能在插件装好之后再也不会重新加载文档。
+
+2. **按需读取。** `GET /dsh-remote-token/data` 返回同样的内容。设置页在挂载时请求它，因此即使窗口自插件存在之前就一直开着，也能正常显示。
+
+第二条才是桌面端能用的关键：没有它，页面会永远显示「没有拿到令牌」，因为它的文档只渲染过一次。
+
+## 安全
+
+- `GET /dsh-remote-token/data` **只接受本机调用**（`127.x`、`::1`）。它不带任何密钥，对端地址就是栅栏。经代理的公网请求会得到 403。
+- `POST /dsh-remote-token/save` 只通过配置编辑器写入本 profile 自己的 patch 行，并在写入前校验 authority 格式。
+- 令牌本身不会被存储，只存在于进程内存，重启即变。
+
+> **这个页面会交出一个凭证。** 任何能在本机访问该路由的程序都能读走它并以你的身份登录。请把端口绑在 `127.0.0.1`，不要把 DSH 监听直接暴露到网络。
+
+## 配合反向代理使用
+
+```bash
+# 一条命令同时公布公网地址并信任该 authority：
+dsh web --port 3080 --host 127.0.0.1 \
+  --public-url https://dsh.example.com/ \
+  --trusted-host dsh.example.com
+```
+
+或者在本设置页里填同样两个值。
+
+然后把隧道指向 `127.0.0.1:3080`：
+
+```ini
+# frp
+[dsh]
+type = tcp
+local_ip = 127.0.0.1
+local_port = 3080
+remote_port = 3080
+```
+
+TLS 在外层终止（nginx、Caddy、Cloudflare）—— 绝不要把明文 HTTP 直接暴露到公网。
+
+## 配置项
+
+可选，写在 bundle 的 `cordis.patch.yml` 里：
+
+```yaml
+- insert:
+    - id: dsh-remote-token
+      name: 'dsh-remote-token'
+      config:
+        publicHost: dsh.example.com
+```
+
+| 键 | 默认值 | 含义 |
+|---|---|---|
+| `publicHost` | `''` | 初始公网域名，之后由设置页修改。 |
+
+## 诊断
+
+追踪默认关闭。要查明链接为什么没出现，这样启动：
+
+```bash
+DSH_REMOTE_TOKEN_TRACE=1 dsh web
+```
+
+日志追加到 `$DSH_HOME/dsh-remote-token.trace.log`。一次成功的渲染会写入：
+
+```
+tap head=yes origin=http://127.0.0.1:3080 token=ok rowAt=61
+```
+
+`token=MISSING` 表示 Host 读不到 launch token；完全没有 `tap` 行表示文档从未渲染过 —— 这是桌面端最常见的原因。
+
+每次渲染还会把当前链接同步到 `$DSH_HOME/dsh-remote-token.login-url.txt`。
+
+## 兼容性
+
+需要 DSH `>=0.2.0-rc.1`。插件用到 `connection.authenticatedUrl()`、`webServer.tapIndex()`、`webServer.register()`，这三个都在运行时做了存在性检查，缺失时降级而不是抛错。
+
+## 许可证
+
+MIT

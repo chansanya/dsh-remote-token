@@ -1,0 +1,56 @@
+{
+  "name": "dsh-remote-token",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Show the current DeepSeek Harness Web login link in Settings, and set the public host / trusted hosts for a reverse-proxied deployment.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chansanya/dsh-remote-token.git"
+  },
+  "homepage": "https://github.com/chansanya/dsh-remote-token#readme",
+  "bugs": {
+    "url": "https://github.com/chansanya/dsh-remote-token/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "remote-access",
+    "reverse-proxy",
+    "frp"
+  ],
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "4.0.1 || 4.0.2 || 4.0.4 || 4.0.5 || 4.1.0",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0"
+  }
+}
