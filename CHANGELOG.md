@@ -1,15 +1,29 @@
 # Changelog
 
-## 1.1.0
+## 1.1.2
 
-- **The frp tab asks for the transport first.** TCP and HTTP are not
-  interchangeable: TCP gives the proxy its own port, so the address carries it
-  (`http://dsh.example.com:9568/`), while HTTP shares frps' single vhost port
-  and separates services by domain alone (`http://frp.example.com:9521/`).
-  The fields now follow the choice — a remote port for TCP, the frps vhost port
-  for HTTP — instead of one address field the plugin had to guess apart.
-- The visitor URL is derived from those fields and shown above the generated
-  stanza, so the address and the config cannot disagree.
+### The frp tab now asks for the transport first
+
+TCP and HTTP are not interchangeable, and one address field could not express
+both:
+
+| Transport | Port | Why |
+|---|---|---|
+| **TCP** | its own `remotePort` on frps | the visitor's URL carries it — `http://dsh.example.com:9568/` |
+| **HTTP** | frps' shared `vhost_http_port` | services are told apart by domain alone — `http://frp.example.com:9521/` |
+
+The form leads with the choice and shows the fields that belong to it: a remote
+port for TCP, the frps vhost port for HTTP. Both are stored in the profile, so
+reopening the page keeps them.
+
+### Also in this release
+
+- The trust fence has its own card. It is not part of the frp setup: frp brings
+  traffic in, `trustedHosts` decides whether DSH answers it, and mixing the two
+  suggested the domain alone was enough.
+- The frp tab no longer repeats the visitor URL. The address that matters is the
+  one with a token on the access-token tab.
+
 ## 1.0.0
 
 First public release.
