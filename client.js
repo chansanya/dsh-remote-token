@@ -411,11 +411,12 @@ window.__ModuleLoader__.load({
         .drt-value { display: flex; align-items: flex-start; gap: 8px; }
         .drt-code { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
         .drt-block { margin: 0; width: 100%; white-space: pre; overflow-x: auto; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 8px 10px; font: 12px/18px var(--ds-font-family-code); box-sizing: border-box; }
-        /* A snippet reads as one unit with its copy button, so the button sits
-           closer to the code than to whatever follows it. */
-        .drt-block + .drt-actions { margin-top: -4px; }
-        .drt-actions + .drt-hint { margin-top: -2px; }
-        .drt-hint + .drt-label { margin-top: 4px; }
+        /* The expanded panel needs its own flow: the card's gap only applies to
+           the card's own children, and these sit one level deeper. */
+        .drt-snippets { display: flex; flex-direction: column; gap: 14px; }
+        /* One snippet reads as a unit — code, its copy button, then a note — so
+           the gaps inside are tighter than the gap between snippets. */
+        .drt-snippet { display: flex; flex-direction: column; gap: 6px; }
         .drt-disclosure { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; cursor: pointer; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; text-align: left; }
         .drt-disclosure:hover { color: var(--dsw-alias-label-primary); }
         .drt-disclosure-caret { display: inline-block; transition: transform 120ms ease; color: var(--dsw-alias-label-tertiary); }
@@ -724,7 +725,7 @@ window.__ModuleLoader__.load({
             h('span', null, '反向代理配置'),
           ),
           proxyOpen
-            ? h('div', null,
+            ? h('div', { className: 'drt-snippets' },
                 h('div', { className: 'drt-tabs' },
                   proxyTabs.map(t => h('button', {
                     key: t.id,
@@ -735,25 +736,27 @@ window.__ModuleLoader__.load({
                   }, t.label)),
                 ),
                 proxyTab === 'caddy'
-                  ? h('div', null,
+                  ? h('div', { className: 'drt-snippet' },
                       h('pre', { className: 'drt-block' }, caddyConfig),
                       h('div', { className: 'drt-actions' }, h(CopyButton, { text: caddyConfig })),
                       h('div', { className: 'drt-hint' },
                         'Caddy 自动申请证书并处理 HTTPS。代理会原样转发 Host，所以上面这个域名要进信任列表。',
                       ),
                     )
-                  : h('div', null,
+                  : h('div', { className: 'drt-snippet' },
                       h('pre', { className: 'drt-block' }, nginxConfig),
                       h('div', { className: 'drt-actions' }, h(CopyButton, { text: nginxConfig })),
                       h('div', { className: 'drt-hint' },
                         'Upgrade 与 Connection 两行必需：会话走 WebSocket，缺了会在首次加载后断开。',
                       ),
                     ),
-                h('div', { className: 'drt-label', style: { marginTop: '8px' } }, 'DSH 启动参数'),
-                h('pre', { className: 'drt-block' }, dshArgs),
-                h('div', { className: 'drt-actions' }, h(CopyButton, { text: dshArgs })),
-                h('div', { className: 'drt-hint' },
-                  '不需要 frp 时这样启动即可；代理和 DSH 之间走 loopback，不必绑 0.0.0.0。',
+                h('div', { className: 'drt-snippet' },
+                  h('div', { className: 'drt-label' }, 'DSH 启动参数'),
+                  h('pre', { className: 'drt-block' }, dshArgs),
+                  h('div', { className: 'drt-actions' }, h(CopyButton, { text: dshArgs })),
+                  h('div', { className: 'drt-hint' },
+                    '不需要 frp 时这样启动即可；代理和 DSH 之间走 loopback，不必绑 0.0.0.0。',
+                  ),
                 ),
               )
             : h('div', { className: 'drt-hint' }, '点击展开 Caddy / nginx 示例'),
