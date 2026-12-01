@@ -440,7 +440,7 @@ window.__ModuleLoader__.load({
       const modes = [
         { id: 'token', label: '访问令牌' },
         { id: 'frp', label: 'FRP 接入' },
-        { id: 'reverse', label: '反向代理' },
+        { id: 'trusted', label: '信任主机' },
       ]
 
       /** The login URL alone: the token is already part of it, so showing both
@@ -579,31 +579,7 @@ window.__ModuleLoader__.load({
               }),
         ),
 
-        // Card 2 — the fence. A separate concern from the tunnel: these are the
-        // other names the same instance answers to, not part of the frp setup.
-        h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, '其他信任主机'),
-          h(Field, {
-            value: extraHosts,
-            onChange: setExtraHosts,
-            placeholder: '192.168.1.10:3080\nnas.local',
-            rows: 3,
-            hint: '每行一个，用于局域网、内网域名等；上面的域名会自动加入',
-          }),
-          h('div', { className: 'drt-actions' },
-            h('button', {
-              type: 'button',
-              className: 'drt-btn',
-              disabled: busy,
-              onClick: submit,
-            }, busy ? '保存中…' : '保存'),
-            message
-              ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
-              : null,
-          ),
-        ),
-
-        // Card 3 — the stanza that gets traffic through the tunnel. The visitor
+        // Card 2 — the stanza that gets traffic through the tunnel. The visitor
         // URL is not repeated here: it follows from the fields above and already
         // appears on the access-token tab, where it is actually needed.
         h('div', { className: 'drt-card' },
@@ -618,38 +594,77 @@ window.__ModuleLoader__.load({
       ]
 
       /**
-       * Direct reverse proxy: a Caddy or nginx in front of the listener.
+       * The trust fence, plus the proxy configs that feed it.
        *
-       * This is the cloud-server case — the box already has a public address, so
-       * there is no tunnel and no `0.0.0.0` bind. What still matters is the Host
-       * the proxy forwards, because the fence compares against it.
+       * The fence is what decides whether DSH answers a host at all; a proxy is
+       * what presents that host to it. Keeping them together is the point: a
+       * proxy name that is not in the fence loads the page for nobody, so the
+       * two lists belong side by side.
        */
-      const reverseHost = address.trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
+      const fenceHost = address.trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
         || 'dsh.example.com'
 
-      const reverseTab = [
+      const fenceTab = [
         h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, '适用场景'),
+          // Show what is already in force before asking for more. The address
+          // from the frp tab is added automatically, so without this the list
+          // would appear shorter than what the fence actually holds.
+          h('div', { className: 'drt-label' }, '已生效'),
+          snapshot
+            ? (snapshot.trustedHosts || []).length > 0
+              ? h('div', { className: 'drt-value', style: { flexWrap: 'wrap', gap: '6px' } },
+                  (snapshot.trustedHosts || []).map(host => h('code', {
+                    key: host,
+                    className: 'drt-code',
+                    style: { flex: 'none' },
+                  }, host)),
+                )
+              : h('div', { className: 'drt-hint' }, '暂无，保存一次后这里会列出实际生效的地址')
+            : h('div', { className: 'drt-hint' }, '读取中…'),
+
+          h('div', { className: 'drt-label', style: { marginTop: '6px' } }, '其他信任主机'),
+          h(Field, {
+            value: extraHosts,
+            onChange: setExtraHosts,
+            placeholder: '192.168.1.10:3080\nnas.local',
+            rows: 3,
+            hint: '每行一个，用于局域网、内网域名等；FRP 接入里填的地址会自动加入上面那组',
+          }),
+          h('div', { className: 'drt-actions' },
+            h('button', {
+              type: 'button',
+              className: 'drt-btn',
+              disabled: busy,
+              onClick: submit,
+            }, busy ? '保存中…' : '保存'),
+            message
+              ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
+              : null,
+          ),
+        ),
+
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-label' }, '为什么需要它'),
           h('div', { className: 'drt-hint' },
-            '服务器本身有公网地址，Caddy 或 nginx 直接反代到 DSH 的监听端口。'
-            + '不需要 frp，也不需要绑定 0.0.0.0。',
+            'DSH 按请求的 Host 头判断是否响应。代理转发时用的域名如果不在信任列表里，'
+            + '页面能打开但所有接口返回 403。空着一行都不填也可以，前提是一直用同一个域名访问。',
           ),
         ),
 
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-label' }, 'Caddyfile'),
           h('pre', { className: 'drt-block' }, [
-            `${reverseHost} {`,
+            `${fenceHost} {`,
             '    reverse_proxy 127.0.0.1:3080',
             '}',
           ].join('\n')),
           h('div', { className: 'drt-actions' },
             h(CopyButton, {
-              text: `${reverseHost} {\n    reverse_proxy 127.0.0.1:3080\n}`,
+              text: `${fenceHost} {\n    reverse_proxy 127.0.0.1:3080\n}`,
             }),
           ),
           h('div', { className: 'drt-hint' },
-            'Caddy 自动申请证书并处理 HTTPS，无需额外配置 TLS。',
+            'Caddy 自动申请证书并处理 HTTPS。代理会原样转发 Host，所以上面这个域名要进信任列表。',
           ),
         ),
 
@@ -658,7 +673,7 @@ window.__ModuleLoader__.load({
           h('pre', { className: 'drt-block' }, [
             'server {',
             '    listen 443 ssl;',
-            `    server_name ${reverseHost};`,
+            `    server_name ${fenceHost};`,
             '',
             '    location / {',
             '        proxy_pass http://127.0.0.1:3080;',
@@ -674,7 +689,7 @@ window.__ModuleLoader__.load({
               text: [
                 'server {',
                 '    listen 443 ssl;',
-                `    server_name ${reverseHost};`,
+                `    server_name ${fenceHost};`,
                 '',
                 '    location / {',
                 '        proxy_pass http://127.0.0.1:3080;',
@@ -688,7 +703,7 @@ window.__ModuleLoader__.load({
             }),
           ),
           h('div', { className: 'drt-hint' },
-            'Upgrade 与 Connection 两行为必需：DSH 的会话走 WebSocket。',
+            'Upgrade 与 Connection 两行必需：会话走 WebSocket，缺了会在首次加载后断开。',
           ),
         ),
 
@@ -696,27 +711,26 @@ window.__ModuleLoader__.load({
           h('div', { className: 'drt-label' }, 'DSH 启动参数'),
           h('pre', { className: 'drt-block' }, [
             'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
-            `  --public-url https://${reverseHost}/ \\`,
-            `  --trusted-host ${reverseHost}`,
+            `  --public-url https://${fenceHost}/ \\`,
+            `  --trusted-host ${fenceHost}`,
           ].join('\n')),
           h('div', { className: 'drt-actions' },
             h(CopyButton, {
               text: [
                 'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
-                `  --public-url https://${reverseHost}/ \\`,
-                `  --trusted-host ${reverseHost}`,
+                `  --public-url https://${fenceHost}/ \\`,
+                `  --trusted-host ${fenceHost}`,
               ].join('\n'),
             }),
           ),
           h('div', { className: 'drt-hint' },
-            '双向确认：代理要原样转发 Host，DSH 要信任这个 Host。'
-            + '两者用的是同一个域名，也就是上面填的那个。',
+            '不需要 frp 时这样启动即可；代理和 DSH 之间走 loopback，不必绑 0.0.0.0。',
           ),
         ),
       ]
 
       /** Which tab body to render; kept explicit so a new mode is not forgotten. */
-      const tabBody = mode === 'token' ? tokenTab : mode === 'reverse' ? reverseTab : frpTab
+      const tabBody = mode === 'token' ? tokenTab : mode === 'trusted' ? fenceTab : frpTab
 
       return h('div', { className: 'drt-page' },
         h('style', null, styles),

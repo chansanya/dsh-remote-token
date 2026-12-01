@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1
+
+- The third tab is the trust fence, renamed to match what it holds, and it now
+  opens with the hosts that are actually in force. The address from the frp tab
+  joins that list automatically, so without showing it the list looked shorter
+  than the fence really was.
+- The reverse-proxy examples live on that tab: a proxy presents the host, the
+  fence decides whether DSH answers it, and a name in one but not the other
+  loads a page that then fails every API call.
 ## 1.2.0
 
 ### A tab for the plain reverse-proxy case
