@@ -1,0 +1,115 @@
+# Publish a GitHub Release when a version tag is pushed.
+#
+# A tag is the release trigger because it is the one step a maintainer already
+# takes: bump `package.json`, add a `## <version>` section to CHANGELOG.md,
+# commit, then push the tag. The workflow derives everything else from those.
+#
+# The notes come from CHANGELOG.md rather than from commit messages: this repo's
+# commits carry long explanations that read badly as release notes, while the
+# CHANGELOG is already written for the reader.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # Also allow a manual run for a tag that already exists (for example when the
+  # release job failed and the tag is still in place).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish, e.g. v1.10.1
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Resolve the version
+        id: version
+        run: |
+          # On a tag push the ref is already the tag; on a manual run it comes
+          # from the input. Strip the leading `v` for comparison with package.json.
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ]; then
+            echo "::error::No tag resolved (ref=${{ github.ref_name }})"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          PKG=$(node -p "require('./package.json').version")
+          if [ "$PKG" != "$VERSION" ]; then
+            echo "::error::package.json is $PKG but the tag is $TAG — bump one of them"
+            exit 1
+          fi
+          echo "package.json matches $VERSION"
+
+      - name: Extract the release notes
+        id: notes
+        run: |
+          # Pull the `## <version>` block out of CHANGELOG.md: from that heading
+          # up to the next `## ` heading. A missing section fails the job rather
+          # than publishing an empty release.
+          VERSION="${{ steps.version.outputs.version }}"
+          NOTES=$(awk -v ver="$VERSION" '
+            $0 ~ "^## " ver "([[:space:]]|$)" { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md)
+
+          # Trim leading and trailing blank lines.
+          NOTES=$(printf '%s\n' "$NOTES" | sed -e '/./,$!d' | tac | sed -e '/./,$!d' | tac)
+
+          if [ -z "$NOTES" ]; then
+            echo "::error::CHANGELOG.md has no '## $VERSION' section"
+            exit 1
+          fi
+
+          {
+            echo 'body<<RELEASE_EOF'
+            echo "$NOTES"
+            echo ''
+            echo '---'
+            echo ''
+            echo '```bash'
+            echo 'dsh plugin --profile <profile> add github:${{ github.repository }}'
+            echo '```'
+            echo 'RELEASE_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check the sources parse
+        run: |
+          # A release should never ship a file that does not even parse.
+          node --check index.js
+          node --check client.js
+          node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"
+          node -e "JSON.parse(require('fs').readFileSync('locale/en.json','utf8'))"
+          node -e "JSON.parse(require('fs').readFileSync('locale/zh.json','utf8'))"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BODY: ${{ steps.notes.outputs.body }}
+        run: |
+          # Re-running on the same tag updates the existing release instead of
+          # failing, so a retry after a transient error is harmless.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; updating notes"
+            gh release edit "$TAG" --notes "$BODY"
+          else
+            gh release create "$TAG" --title "$TAG" --notes "$BODY" --verify-tag
+          fi
