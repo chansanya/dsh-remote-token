@@ -107,7 +107,6 @@ window.__ModuleLoader__.load({
     function RemoteAccessSection() {
       const { snapshot, error: readError } = useSnapshot()
       const token = snapshot?.token
-      const localUrl = snapshot?.localUrl
       const remoteUrl = snapshot?.remoteUrl
       const frpc = snapshot?.frpc || {}
 
@@ -258,10 +257,9 @@ window.__ModuleLoader__.load({
       const tokenTab = [
         snapshot
           ? h('div', { className: 'drt-card' },
-              h(Row, { label: '本机', value: localUrl, copyable: true }),
               remoteUrl
-                ? h(Row, { label: '公网', value: remoteUrl, copyable: true })
-                : h('div', { className: 'drt-warn' }, '未设置公网地址'),
+                ? h(Row, { label: '公网地址', value: remoteUrl, copyable: true })
+                : h('div', { className: 'drt-warn' }, '未设置公网地址，请到 FRP 接入 里填写'),
               h(Row, { label: '令牌', value: token, copyable: true }),
             )
           : h('div', { className: 'drt-empty' }, readError ? `读取失败：${readError}` : '读取中…'),
