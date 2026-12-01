@@ -106,7 +106,6 @@ window.__ModuleLoader__.load({
 
     function RemoteAccessSection() {
       const { snapshot, error: readError } = useSnapshot()
-      const token = snapshot?.token
       const remoteUrl = snapshot?.remoteUrl
       const frpc = snapshot?.frpc || {}
 
@@ -253,14 +252,14 @@ window.__ModuleLoader__.load({
         { id: 'frp', label: 'FRP 接入' },
       ]
 
-      /** Login links plus the key that guards the remote lookup. */
+      /** The login URL alone: the token is already part of it, so showing both
+       *  only duplicates the value and invites copying the wrong one. */
       const tokenTab = [
         snapshot
           ? h('div', { className: 'drt-card' },
               remoteUrl
                 ? h(Row, { label: '公网地址', value: remoteUrl, copyable: true })
                 : h('div', { className: 'drt-warn' }, '未设置公网地址，请到 FRP 接入 里填写'),
-              h(Row, { label: '令牌', value: token, copyable: true }),
             )
           : h('div', { className: 'drt-empty' }, readError ? `读取失败：${readError}` : '读取中…'),
 
