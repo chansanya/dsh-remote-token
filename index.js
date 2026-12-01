@@ -23,10 +23,9 @@
 export const name = 'dsh-remote-token'
 
 import { appendFile } from 'node:fs/promises'
-import { spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 /** Global the Client half reads. */
 const SNAPSHOT_KEY = '__DSH_REMOTE_ACCESS_LINK__'
@@ -41,9 +40,6 @@ const SAVE_ROUTE = '/dsh-remote-token/save'
  * repeat.
  */
 const DATA_ROUTE = '/dsh-remote-token/data'
-
-/** Opens the profile patch's folder with the file selected. */
-const REVEAL_ROUTE = '/dsh-remote-token/reveal'
 
 /**
  * Remote token lookup, guarded by the user's own key rather than the DSH token.
@@ -182,8 +178,7 @@ function localGuard(ctx, req) {
 }
 
 /** Constant-time string compare that never throws on a length mismatch. */
-function safeEqual(actual, expected) {
-  if (typeof actual !== 'string' || typeof expected !== 'string') return false
+function safeEqual(actual, expected) {  if (typeof actual !== 'string' || typeof expected !== 'string') return false
   const a = Buffer.from(actual, 'utf8')
   const b = Buffer.from(expected, 'utf8')
   if (a.length !== b.length) {
@@ -194,8 +189,8 @@ function safeEqual(actual, expected) {
   return timingSafeEqual(a, b)
 }
 
-function localOrigin(ctx) {
-  const advertised = ctx.get('webApp')?.getAdvertisedUrl?.()
+
+function localOrigin(ctx) {  const advertised = ctx.get('webApp')?.getAdvertisedUrl?.()
   if (typeof advertised === 'string' && advertised !== '') return advertised.replace(/\/$/u, '')
   const origin = ctx.get('webServer')?.getOrigin?.()
   return typeof origin === 'string' ? origin : ''
@@ -527,50 +522,6 @@ export function apply(ctx, config) {
   }
 
   ctx.inject(['webServer'], (webCtx) => {
-    /**
-     * Reveal the profile patch in the OS file manager.
-     *
-     * The shipped Settings page can open the file, but that needs a program
-     * registered for `.yml`. Opening the containing folder with the file
-     * selected works regardless of association, so this route is the fallback
-     * when the native action fails.
-     *
-     * Loopback-only: it launches a process on the host.
-     */
-    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: REVEAL_ROUTE, handler: async (req, res) => {
-      const rejected = localGuard(ctx, req)
-      if (rejected !== undefined) {
-        replyJson(res, rejected, { ok: false, message: '仅允许本机操作' })
-        return
-      }
-      try {
-        const settings = ctx.get('settings')
-        if (typeof settings?.prepareDocument !== 'function') {
-          throw new Error('当前 profile 没有 settings 服务')
-        }
-        const documentPath = await settings.prepareDocument()
-        if (typeof documentPath !== 'string' || documentPath === '') {
-          throw new Error('没有取到配置文件路径')
-        }
-        // Open the folder with the file selected. `explorer /select` keeps the
-        // window open and highlights the row; a bare folder open would not.
-        const command = process.platform === 'win32'
-          ? { file: 'explorer.exe', args: ['/select,' + documentPath] }
-          : process.platform === 'darwin'
-            ? { file: 'open', args: ['-R', documentPath] }
-            : { file: 'xdg-open', args: [dirname(documentPath)] }
-        await new Promise((resolve, reject) => {
-          const child = spawn(command.file, command.args, { detached: true, stdio: 'ignore' })
-          child.once('error', reject)
-          child.once('spawn', () => { child.unref(); resolve() })
-        })
-        replyJson(res, 200, { ok: true, path: documentPath, dirname: dirname(documentPath) })
-      } catch (error) {
-        void trace(`reveal failed: ${error?.message ?? String(error)}`)
-        replyJson(res, 500, { ok: false, message: String(error?.message ?? error) })
-      }
-    } }), 'dsh-remote-token: reveal route')
-
     const readJson = async request => {
       const chunks = []
       let size = 0

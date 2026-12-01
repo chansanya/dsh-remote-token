@@ -8,7 +8,6 @@ window.__ModuleLoader__.load({
     const SNAPSHOT_KEY = '__DSH_REMOTE_ACCESS_LINK__'
     const SAVE_ROUTE = '/dsh-remote-token/save'
     const DATA_ROUTE = '/dsh-remote-token/data'
-    const REVEAL_ROUTE = '/dsh-remote-token/reveal'
     const KEY_ROUTE = '/dsh-remote-token/key'
 
     /** The index row, when this document was rendered after the plugin loaded. */

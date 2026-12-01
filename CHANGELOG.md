@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0
+
+- **Removed the `reveal` route.** Opening a file manager needs a desktop session, and the button had no entry in the page anyway; a headless server has neither DISPLAY nor `xdg-open`. The plugin now contains no platform-specific code at all.
+- Docs: a server/container section covering the bind-address rule, `DSH_HOME`, credentials permissions, and the Node floor.
+
 ## 1.8.0
 
 Security and portability pass before making the plugin public.

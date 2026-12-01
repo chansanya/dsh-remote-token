@@ -114,6 +114,37 @@ remote_port = 3080
 
 Terminate TLS in front (nginx, Caddy, Cloudflare) — never serve this over plain HTTP to the internet.
 
+## Running on a server (Linux, container)
+
+The plugin has no platform-specific code: paths come from `node:path`, the home directory from `node:os`, and nothing spawns a desktop program. A few deployment notes still apply.
+
+**Bind address.** DSH refuses a wildcard bind, so `--host 0.0.0.0` fails by design. Keep it on `127.0.0.1` and let the tunnel reach it:
+
+```bash
+# On the box, behind frp / cloudflared / nginx:
+dsh web --port 3080 --host 127.0.0.1 --no-open \
+  --public-url https://dsh.example.com/ \
+  --trusted-host dsh.example.com
+```
+
+Inside a container this is still correct: map the port with `-p 3080:3080` and the tunnel talks to the published port.
+
+**Home directory.** `DSH_HOME` decides where the profile and credentials live; without it the plugin uses `~/.dsh`. Set it when running as a service account:
+
+```bash
+DSH_HOME=/srv/dsh dsh web --port 3080 --host 127.0.0.1 --no-open
+```
+
+**Credentials.** The lookup key is written through DSH's credential service, which owns the file permissions — the plugin never writes the key itself. Keep `$DSH_HOME` readable only by the service user:
+
+```bash
+chmod 700 "$DSH_HOME"
+```
+
+**Node version.** `engines` asks for Node **20+**; the plugin uses no syntax newer than that.
+
+**No GUI needed.** Nothing in the plugin opens a file manager, so a headless host works normally.
+
 ## Configuration
 
 Optional, in the bundle's `cordis.patch.yml`:

@@ -114,6 +114,37 @@ remote_port = 3080
 
 TLS 在外层终止（nginx、Caddy、Cloudflare）—— 绝不要把明文 HTTP 直接暴露到公网。
 
+## 部署到服务器（Linux、容器）
+
+插件没有任何平台相关代码：路径用 `node:path`，主目录用 `node:os`，也不会去拉起任何桌面程序。部署时仍有几点需要注意。
+
+**绑定地址。** DSH 拒绝通配地址，所以 `--host 0.0.0.0` 会直接报错，这是有意为之。保持在 `127.0.0.1`，让隧道来连：
+
+```bash
+# 在机器上，frp / cloudflared / nginx 前面：
+dsh web --port 3080 --host 127.0.0.1 --no-open \
+  --public-url https://dsh.example.com/ \
+  --trusted-host dsh.example.com
+```
+
+容器里也是同样的做法：用 `-p 3080:3080` 把端口映射出来，隧道连映射后的端口即可。
+
+**主目录。** `DSH_HOME` 决定 profile 和凭证的位置，不设则用 `~/.dsh`。以服务账号运行时要显式指定：
+
+```bash
+DSH_HOME=/srv/dsh dsh web --port 3080 --host 127.0.0.1 --no-open
+```
+
+**凭证。** 取令牌密钥通过 DSH 的 credentials 服务写入，文件权限由它管理 —— 插件本身不直接写密钥文件。请确保 `$DSH_HOME` 只有服务用户可读：
+
+```bash
+chmod 700 "$DSH_HOME"
+```
+
+**Node 版本。** `engines` 要求 Node **20+**，插件没有使用更新的语法。
+
+**不需要图形界面。** 插件里没有任何打开文件管理器的操作，无头服务器可以正常使用。
+
 ## 配置项
 
 可选，写在 bundle 的 `cordis.patch.yml` 里：
