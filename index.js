@@ -1,23 +1,36 @@
 /**
  * Shows the current login link inside Settings → Remote access, and saves the
- * public host plus the browser-trust authorities from that same page.
+ * public address plus the browser-trust authorities from that same page.
  *
  * A launch token is minted per process and only ever reaches the browser
  * through the URL it opened. A remote session therefore cannot look it up over
  * an API: it holds no token to call with. The one place the value is useful is
  * the page that already authenticated — this one.
  *
- * The Host half injects the value into index.html with `webServer.tapIndex`,
- * the same channel the shipped features use for their `globalThis.__DSH_*__`
- * rows, so the Client half only reads a global. No cross-process call happens,
- * and no extra HTTP route exposes the token.
+ * Two ways in, because one is not enough. The Host half injects the value into
+ * `index.html` with `webServer.tapIndex` for a freshly loaded document, and
+ * `GET /dsh-remote-token/data` answers the same values on demand for a window
+ * that has been open since before this plugin existed (an Electron window may
+ * never reload its document).
  *
- * Saving runs over the same tap: this page may be served from a browser that a
- * `trustedHosts` fence would otherwise refuse, so the write accepts the
- * profile's own listener origin only (loopback, bind-address literal), never a
- * proxied public authority. Writes go through the profile's config editor,
- * which keeps the rest of the patch file, then the two rows are remounted from
- * their new file so the change applies without a restart of the Host process.
+ * Route guards are not uniform, deliberately:
+ *
+ *   data   — session; read-only, so any logged-in session may read its own link
+ *   save   — session; it writes the trust fence, so an anonymous caller must not
+ *   key    — session + loopback; changes a credential held on this machine
+ *
+ * A peer-address check alone is never sufficient: a reverse proxy forwards over
+ * loopback, so a proxied visitor arrives from 127.0.0.1, and a `Host` header can
+ * be forged. `sessionGuard` therefore defers to the Harness's own sweep
+ * (`connection.requestRejection`) — the same fence and signed-cookie check the
+ * shipped `/api` uses — and `localGuard` adds the loopback name on top.
+ *
+ * `GET /dsh-remote-token/token` is the exception: it is reachable by anyone
+ * holding the lookup key, which is its whole purpose.
+ *
+ * Writes go through the profile's config editor, which keeps the rest of the
+ * patch file, then the two rows are remounted so the change applies without
+ * restarting the Host process.
  */
 
 export const name = 'dsh-remote-token'
@@ -584,6 +597,15 @@ export function apply(ctx, config) {
     } }), 'dsh-remote-token: data route')
 
     webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: SAVE_ROUTE, handler: async (req, res) => {
+      // Session-scoped: this writes the profile's trust fence. Without a check
+      // any request that could reach the port — including one a proxy forwards,
+      // where the peer looks like loopback — could add its own authority to
+      // `trustedHosts` and defeat the Host/Origin fence it is meant to uphold.
+      const rejected = sessionGuard(ctx, req)
+      if (rejected !== undefined) {
+        replyJson(res, rejected, { ok: false, message: '请先登录' })
+        return
+      }
       try {
         const body = await readJson(req)
         const result = await save(body)

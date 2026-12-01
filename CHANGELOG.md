@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.1
+
+- **Fix: POST /dsh-remote-token/save had no guard.** It wrote the trust fence
+  for any request that could reach the port, so a proxied visitor could add
+  their own authority to `trustedHosts` and defeat the Host/Origin fence. It
+  now requires a DSH session, matching what the docs already claimed.
+- The file header had drifted from the code (it still described the old
+  tap-only design and a listener-origin restriction that no longer existed);
+  it now lists the guard for each route and why a peer-address check alone is
+  not enough behind a proxy.
+
 ## 1.10.0
 
 - The frp tab exposes extra trusted hosts again: the fence often needs a LAN name beside the public one. The public address still joins the list automatically.
