@@ -180,6 +180,8 @@ window.__ModuleLoader__.load({
       const [keyDraft, setKeyDraft] = useState(() => snapshot?.lookupKey || '')
       const [keyBusy, setKeyBusy] = useState(false)
       const [keyMessage, setKeyMessage] = useState(undefined)
+      // Which verification form to show: a browser link or a shell command.
+      const [verifyTab, setVerifyTab] = useState('browser')
       // Editing a stored key swaps the masked row for the form; a stored key is
       // never replaced by an accidental save.
       const [keyEditing, setKeyEditing] = useState(false)
@@ -295,6 +297,11 @@ window.__ModuleLoader__.load({
       const keyCurl = `curl -H "X-Remote-Key: ${keyDraft}" ${keyOrigin}/dsh-remote-token/token`
       const keyLink = `${keyOrigin}/dsh-remote-token/token?key=${encodeURIComponent(keyDraft)}`
 
+      const verifyTabs = [
+        { id: 'browser', label: '浏览器验证' },
+        { id: 'curl', label: '命令行验证' },
+      ]
+
       const generateKey = () => {
         const bytes = new Uint8Array(24)
         crypto.getRandomValues(bytes)
@@ -395,15 +402,18 @@ window.__ModuleLoader__.load({
             : null,
           keyConfigured
             ? h('div', { className: 'drt-field' },
-                h('div', { className: 'drt-label' }, '浏览器验证'),
-                h('div', { className: 'drt-value' },
-                  h('code', { className: 'drt-code' }, keyLink),
-                  h(CopyButton, { text: keyLink }),
+                h('div', { className: 'drt-tabs' },
+                  verifyTabs.map(t => h('button', {
+                    key: t.id,
+                    type: 'button',
+                    className: 'drt-tab',
+                    'data-active': String(verifyTab === t.id),
+                    onClick: () => setVerifyTab(t.id),
+                  }, t.label)),
                 ),
-                h('div', { className: 'drt-label', style: { marginTop: '6px' } }, '命令行验证'),
                 h('div', { className: 'drt-value' },
-                  h('code', { className: 'drt-code' }, keyCurl),
-                  h(CopyButton, { text: keyCurl }),
+                  h('code', { className: 'drt-code' }, verifyTab === 'browser' ? keyLink : keyCurl),
+                  h(CopyButton, { text: verifyTab === 'browser' ? keyLink : keyCurl }),
                 ),
               )
             : h('div', { className: 'drt-hint' },
