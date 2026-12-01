@@ -323,21 +323,30 @@ export function apply(ctx, config) {
   /**
    * Remount the two rows so their new config takes effect.
    *
-   * `loader.update(id)` takes the entry id as a string and resolves it itself;
-   * passing the entry object makes `resolve` call `.split()` on a non-string
-   * and throw `id.split is not a function`. Rows reached through a group are
-   * addressed by their `include:`-prefixed id.
+   * `loader.update(id, options)` resolves the id itself (it calls `id.split`),
+   * so the first argument must be an entry id string. The second argument is
+   * required: `Entry.update` runs `Object.entries(options)` to merge it in, and
+   * an undefined second argument fails with
+   * `Cannot convert undefined or null to object`.
+   *
+   * The merge only touches the keys supplied, so re-sending the row's current
+   * config — which `configEditor.edit` just wrote — is enough to make the
+   * Loader re-read and apply it without disturbing `id` or `name`.
    */
   const remount = async () => {
     const loader = ctx.loader
     if (typeof loader?.update !== 'function' || typeof loader?.entries !== 'function') {
       throw new Error('当前 profile 没有 Loader，无法应用配置')
     }
-    const ids = [...loader.entries()].map(entry => entry.id)
+    const rows = [...loader.entries()]
     for (const rowId of [TOKEN_ENTRY_ID, CONNECTION_ENTRY_ID]) {
-      const id = ids.find(candidate => candidate === rowId)
-        ?? ids.find(candidate => candidate === `include:${rowId}`)
-      if (id !== undefined) await loader.update(id)
+      const entry = rows.find(candidate => candidate.options?.id === rowId)
+        ?? rows.find(candidate => candidate.id === rowId)
+        ?? rows.find(candidate => candidate.id === `include:${rowId}`)
+      if (entry === undefined) continue
+      const id = entry.id ?? entry.options?.id
+      if (typeof id !== 'string') continue
+      await loader.update(id, { config: entry.options?.config ?? {} })
     }
   }
 
