@@ -1,53 +1,48 @@
 # Changelog
 
-## 1.10.1
-
-- **Fix: POST /dsh-remote-token/save had no guard.** It wrote the trust fence
-  for any request that could reach the port, so a proxied visitor could add
-  their own authority to `trustedHosts` and defeat the Host/Origin fence. It
-  now requires a DSH session, matching what the docs already claimed.
-- The file header had drifted from the code (it still described the old
-  tap-only design and a listener-origin restriction that no longer existed);
-  it now lists the guard for each route and why a peer-address check alone is
-  not enough behind a proxy.
-
-## 1.10.0
-
-- The frp tab exposes extra trusted hosts again: the fence often needs a LAN name beside the public one. The public address still joins the list automatically.
-
-## 1.9.0
-
-- **Removed the `reveal` route.** Opening a file manager needs a desktop session, and the button had no entry in the page anyway; a headless server has neither DISPLAY nor `xdg-open`. The plugin now contains no platform-specific code at all.
-- Docs: a server/container section covering the bind-address rule, `DSH_HOME`, credentials permissions, and the Node floor.
-
-## 1.8.0
-
-Security and portability pass before making the plugin public.
-
-- **Guards no longer trust the peer address alone.** Behind a reverse proxy every request arrives from `127.0.0.1`, so the loopback check admitted proxied visitors. Routes that read state now use DSH's own session check (`connection.requestRejection`), and the two host-side routes (`reveal`, `key`) additionally require a loopback `Host`.
-- **Copy falls back when `navigator.clipboard` is unavailable.** It only exists in a secure context, so a proxied page on plain http could not copy at all; a hidden textarea plus `execCommand('copy')` covers that.
-- **Key generation no longer spreads the byte array** into `String.fromCharCode`, which would overflow the stack for a longer key, and reports a failure instead of throwing.
-- Docs: the security section now states which routes are session-scoped and which are host-only, and why the peer address is not a fence.
-
-## 1.7.2
-
-- Verification forms switch with tabs instead of stacking.
-
-## 1.7.0
-
-- The lookup route accepts `?key=` so a browser address bar works; a plain navigation redirects to the login URL, a JSON caller still gets the payload.
-- A copy-ready `curl` command and browser link are shown on the page.
-
-## 1.6.0
-
-- A stored key is readable again, so forgetting it no longer forces a reset that invalidates every configured client.
-
-## 1.5.0
-
-- Settings split into an access-token tab and an frp tab.
-- The frp tab asks for the public address once; it feeds both the trust fence and the advertised URL.
-- Generated frpc config for HTTP and TCP transports.
-
 ## 1.0.0
 
-- First release: show the current login link in Settings for a reverse-proxied deployment.
+First public release.
+
+### What it does
+
+DSH mints a launch token on every process start and only hands it to the browser
+through the URL it opens. Reach DSH through frp, cloudflared, or nginx and that
+URL never arrives, so you cannot log in even though you started the process
+yourself. This plugin puts the link in Settings, where it can be copied, and
+gives you a key-guarded way to fetch it after an unattended restart.
+
+### Features
+
+- **Login link in Settings** — the public URL, one click to copy. Falls back to
+  the loopback URL when no public address is configured.
+- **frp helper** — one address field feeds both the trust fence and the
+  advertised URL; extra authorities (a LAN name beside the public one) are
+  accepted; `frpc` config is generated for the HTTP and TCP transports.
+- **Remote recovery** — `GET /dsh-remote-token/token` answers the current login
+  URL to any caller holding your key. `?key=` works from an address bar and
+  redirects to the login page; the header form returns JSON for scripts.
+- **Key management** — generate, mask, copy, replace, or delete the key from the
+  page. It lives in credentials, never in the profile patch file.
+
+### Security
+
+- Routes are guarded by DSH's own session fence (`connection.requestRejection`),
+  not by the peer address: behind a reverse proxy every request arrives from
+  `127.0.0.1`, so a loopback check would admit proxied visitors, and a `Host`
+  header can be forged.
+- `save` and `data` require a session; `key` additionally requires a loopback
+  `Host`, because it changes a credential held on the machine.
+- The lookup key is compared in constant time and never logged — only which
+  channel supplied it.
+- The launch token is never stored; it lives in process memory and changes on
+  restart.
+
+### Portability
+
+No platform-specific code: paths come from `node:path`, the home directory from
+`node:os`, and nothing is spawned. Runs the same on Windows, macOS, and a
+headless Linux box. Requires Node 20+ and DSH `>=0.2.0-rc.1`.
+
+See the README's server section before deploying: DSH refuses `--host 0.0.0.0`
+by design, so keep the listener on `127.0.0.1` and let the tunnel reach it.
