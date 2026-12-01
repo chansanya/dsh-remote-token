@@ -129,6 +129,9 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (snapshot === undefined) return
         setAddress(previous => previous === '' ? (snapshot.publicAddress || '') : previous)
+        // Show the stored key so it can be copied again later; without this a
+        // forgotten key could only be recovered by generating a new one.
+        setKeyDraft(previous => previous === '' ? (snapshot.lookupKey || '') : previous)
       }, [snapshot])
 
       /**
@@ -176,9 +179,9 @@ window.__ModuleLoader__.load({
             throw new Error(body?.message ?? `保存失败（HTTP ${response.status}）`)
           }
           setKeyOverride(body.configured === true)
-          // Keep the draft: the server never returns the key, so this is the
-          // only chance to copy it.
-          setKeyMessage({ kind: 'ok', text: '已保存，请现在复制留底' })
+          // The field already holds the trimmed value the server accepted.
+          setKeyDraft(keyDraft.trim())
+          setKeyMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
           setKeyMessage({ kind: 'err', text: String(error?.message || error) })
         } finally {
@@ -268,24 +271,19 @@ window.__ModuleLoader__.load({
           h(Field, {
             value: keyDraft,
             onChange: setKeyDraft,
-            placeholder: keyConfigured
-              ? '已设置。重新生成可更换，旧密钥立即失效'
-              : '点「随机生成」或手动输入',
+            placeholder: '点「随机生成」或手动输入',
           }),
           h('div', { className: 'drt-actions' },
             h('button', { type: 'button', className: 'drt-btn', onClick: generateKey }, '随机生成'),
             h(CopyButton, { text: keyDraft }),
-            // Once a key is stored the server never returns it, so saving again
-            // would silently replace a working credential with a blank one.
-            // Replacing is an explicit action: generate a new value first.
-            keyConfigured
-              ? null
-              : h('button', {
-                  type: 'button',
-                  className: 'drt-btn',
-                  disabled: keyBusy || keyDraft.trim() === '',
-                  onClick: saveKey,
-                }, keyBusy ? '保存中…' : '保存'),
+            // Saving is always available: with the stored key shown the field is
+            // never blank, so a plain "save" cannot wipe a working credential.
+            h('button', {
+              type: 'button',
+              className: 'drt-btn',
+              disabled: keyBusy || keyDraft.trim() === '',
+              onClick: saveKey,
+            }, keyBusy ? '保存中…' : (keyConfigured ? '保存修改' : '保存')),
             keyConfigured
               ? h('button', {
                   type: 'button',
@@ -300,28 +298,11 @@ window.__ModuleLoader__.load({
           ),
           keyConfigured
             ? h('div', { className: 'drt-hint' },
-                keyDraft === ''
-                  ? '密钥已设置但不回显；需要复制请重新生成一次'
-                  : '新密钥尚未保存，点「保存」替换当前密钥',
+                'GET /dsh-remote-token/token　请求头 X-Remote-Key: <密钥>',
               )
             : h('div', { className: 'drt-hint' },
                 '设置后，机器重启也能从外部取回当前登录地址',
               ),
-          keyConfigured && keyDraft !== ''
-            ? h('div', { className: 'drt-actions' },
-                h('button', {
-                  type: 'button',
-                  className: 'drt-btn',
-                  disabled: keyBusy,
-                  onClick: saveKey,
-                }, keyBusy ? '保存中…' : '保存新密钥'),
-              )
-            : null,
-          keyConfigured
-            ? h('div', { className: 'drt-hint' },
-                'GET /dsh-remote-token/token　请求头 X-Remote-Key: <密钥>',
-              )
-            : null,
         ),
       ]
 

@@ -560,11 +560,17 @@ export function apply(ctx, config) {
           // No listener bound yet; still answer so the page can explain why.
           throw new Error('Web 端口尚未绑定')
         }
+        // The key is returned in full: this route is loopback-only, and a key
+        // the operator cannot read back is a key they must reset whenever they
+        // forget it. Anyone able to call this can read the credentials file
+        // anyway.
+        const key = await readLookupKey(ctx)
         replyJson(res, 200, {
           ok: true,
           ...settings,
           ...links,
-          lookupKeyConfigured: (await readLookupKey(ctx)) !== undefined,
+          lookupKey: key ?? '',
+          lookupKeyConfigured: key !== undefined,
           frpc: {
             tcp: frpcProxy('tcp', links),
             http: frpcProxy('http', links),
