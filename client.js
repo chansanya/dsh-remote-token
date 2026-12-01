@@ -526,22 +526,6 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The address a visitor types, derived from the transport rather than
-       * stored: it follows from the domain plus whichever port that transport
-       * uses, so it updates as the fields are edited.
-       */
-      const accessUrl = (() => {
-        const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
-        if (domain === '') return undefined
-        if (frpKind === 'http') {
-          const port = Number.parseInt(vhostPortDraft, 10)
-          return Number.isInteger(port) ? `http://${domain}:${port}/` : `http://${domain}/`
-        }
-        const port = Number.parseInt(remotePortDraft, 10)
-        return Number.isInteger(port) ? `http://${domain}:${port}/` : undefined
-      })()
-
-      /**
        * The form feeds both the advertised URL and the trust fence; the extra
        * field adds the other ways the same instance is reached.
        */
@@ -618,16 +602,11 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        // Card 3 — the result: where it is reached and the stanza that gets it there.
+        // Card 3 — the stanza that gets traffic through the tunnel. The visitor
+        // URL is not repeated here: it follows from the fields above and already
+        // appears on the access-token tab, where it is actually needed.
         h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, '访问地址'),
-          accessUrl
-            ? h('div', { className: 'drt-value' },
-                h('code', { className: 'drt-code' }, accessUrl),
-                h(CopyButton, { text: accessUrl }),
-              )
-            : h('div', { className: 'drt-warn' }, '填写域名后生成'),
-          h('div', { className: 'drt-label', style: { marginTop: '6px' } }, 'frpc 配置'),
+          h('div', { className: 'drt-label' }, 'frpc 配置'),
           snapshot
             ? h('pre', { className: 'drt-block' }, frpc[frpKind] || '（暂无）')
             : h('div', { className: 'drt-hint' }, '等待端口…'),
