@@ -187,13 +187,16 @@ function normalizeAuthorities(values) {
 /** The rows' current config as the page shows them, read from the mounted entries. */
 function currentSettings(ctx) {
   const entries = [...(ctx.loader?.entries?.() ?? [])]
-  const byId = id => entries.find(entry => entry.id === id)?.options?.config ?? {}
+  // An entry reached through a group carries an `include:` prefix in its id,
+  // while the patch row id stays bare; accept both spellings.
+  const byId = id => entries.find(entry => entry.id === id || entry.id === `include:${id}`)?.options?.config ?? {}
   const token = byId(TOKEN_ENTRY_ID)
+  const connection = byId(CONNECTION_ENTRY_ID)
   return {
     // Older installs stored the field as `publicHost`; read both so a saved
     // address still shows up after an upgrade.
     publicAddress: String(token.publicAddress ?? token.publicHost ?? '').trim(),
-    trustedHosts: Array.isArray(byId(CONNECTION_ENTRY_ID)?.trustedHosts) ? byId(CONNECTION_ENTRY_ID).trustedHosts : [],
+    trustedHosts: Array.isArray(connection.trustedHosts) ? connection.trustedHosts : [],
   }
 }
 
@@ -306,12 +309,23 @@ export function apply(ctx, config) {
     )
   })
 
+  /**
+   * Resolve a loader entry by its row id.
+   *
+   * An entry reached through a group carries the `include:` prefix in
+   * `entry.id` (`include:connection`, `include:dsh-remote-token`), while its
+   * patch row id stays bare. Both spellings must resolve, or a save that runs
+   * inside an include would never find the row it owns.
+   */
+  const findEntry = (rows, id) => rows.find(entry => entry.id === id || entry.id === `include:${id}`)
+
   /** The profile's own entries, remounted from their file so the new config applies now. */
   const remount = async () => {
     const loader = ctx.loader
     if (loader?.update === undefined) throw new Error('当前 profile 没有 Loader，无法应用配置')
+    const rows = [...loader.entries()]
     for (const id of [TOKEN_ENTRY_ID, CONNECTION_ENTRY_ID]) {
-      const entry = [...loader.entries()].find(row => row.id === id)
+      const entry = findEntry(rows, id)
       if (entry !== undefined) await loader.update(entry)
     }
   }
@@ -331,11 +345,15 @@ export function apply(ctx, config) {
     const loader = ctx.loader
     const editor = ctx.get('configEditor')
     if (editor === undefined || loader?.entries === undefined) throw new Error('当前 profile 不能保存配置')
-    const rows = new Map([...loader.entries()].map(entry => [entry.id, entry]))
-    const tokenEntry = rows.get(TOKEN_ENTRY_ID)
-    const connectionEntry = rows.get(CONNECTION_ENTRY_ID)
+    const rows = [...loader.entries()]
+    const tokenEntry = findEntry(rows, TOKEN_ENTRY_ID)
+    const connectionEntry = findEntry(rows, CONNECTION_ENTRY_ID)
     if (tokenEntry === undefined || connectionEntry === undefined) {
-      throw new Error('profile 里找不到 dsh-remote-token 或 connection 条目，无法保存')
+      const missing = [
+        tokenEntry === undefined ? TOKEN_ENTRY_ID : undefined,
+        connectionEntry === undefined ? CONNECTION_ENTRY_ID : undefined,
+      ].filter(Boolean)
+      throw new Error(`profile 里找不到 ${missing.join(' 和 ')} 条目，无法保存`)
     }
 
     // The fence compares against the request authority, so the host-with-port
