@@ -440,6 +440,7 @@ window.__ModuleLoader__.load({
       const modes = [
         { id: 'token', label: '访问令牌' },
         { id: 'frp', label: 'FRP 接入' },
+        { id: 'reverse', label: '反向代理' },
       ]
 
       /** The login URL alone: the token is already part of it, so showing both
@@ -616,6 +617,107 @@ window.__ModuleLoader__.load({
         ),
       ]
 
+      /**
+       * Direct reverse proxy: a Caddy or nginx in front of the listener.
+       *
+       * This is the cloud-server case — the box already has a public address, so
+       * there is no tunnel and no `0.0.0.0` bind. What still matters is the Host
+       * the proxy forwards, because the fence compares against it.
+       */
+      const reverseHost = address.trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
+        || 'dsh.example.com'
+
+      const reverseTab = [
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-label' }, '适用场景'),
+          h('div', { className: 'drt-hint' },
+            '服务器本身有公网地址，Caddy 或 nginx 直接反代到 DSH 的监听端口。'
+            + '不需要 frp，也不需要绑定 0.0.0.0。',
+          ),
+        ),
+
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-label' }, 'Caddyfile'),
+          h('pre', { className: 'drt-block' }, [
+            `${reverseHost} {`,
+            '    reverse_proxy 127.0.0.1:3080',
+            '}',
+          ].join('\n')),
+          h('div', { className: 'drt-actions' },
+            h(CopyButton, {
+              text: `${reverseHost} {\n    reverse_proxy 127.0.0.1:3080\n}`,
+            }),
+          ),
+          h('div', { className: 'drt-hint' },
+            'Caddy 自动申请证书并处理 HTTPS，无需额外配置 TLS。',
+          ),
+        ),
+
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-label' }, 'nginx'),
+          h('pre', { className: 'drt-block' }, [
+            'server {',
+            '    listen 443 ssl;',
+            `    server_name ${reverseHost};`,
+            '',
+            '    location / {',
+            '        proxy_pass http://127.0.0.1:3080;',
+            '        proxy_set_header Host $host;',
+            '        proxy_http_version 1.1;',
+            '        proxy_set_header Upgrade $http_upgrade;',
+            '        proxy_set_header Connection "upgrade";',
+            '    }',
+            '}',
+          ].join('\n')),
+          h('div', { className: 'drt-actions' },
+            h(CopyButton, {
+              text: [
+                'server {',
+                '    listen 443 ssl;',
+                `    server_name ${reverseHost};`,
+                '',
+                '    location / {',
+                '        proxy_pass http://127.0.0.1:3080;',
+                '        proxy_set_header Host $host;',
+                '        proxy_http_version 1.1;',
+                '        proxy_set_header Upgrade $http_upgrade;',
+                '        proxy_set_header Connection "upgrade";',
+                '    }',
+                '}',
+              ].join('\n'),
+            }),
+          ),
+          h('div', { className: 'drt-hint' },
+            'Upgrade 与 Connection 两行为必需：DSH 的会话走 WebSocket。',
+          ),
+        ),
+
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-label' }, 'DSH 启动参数'),
+          h('pre', { className: 'drt-block' }, [
+            'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
+            `  --public-url https://${reverseHost}/ \\`,
+            `  --trusted-host ${reverseHost}`,
+          ].join('\n')),
+          h('div', { className: 'drt-actions' },
+            h(CopyButton, {
+              text: [
+                'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
+                `  --public-url https://${reverseHost}/ \\`,
+                `  --trusted-host ${reverseHost}`,
+              ].join('\n'),
+            }),
+          ),
+          h('div', { className: 'drt-hint' },
+            '双向确认：代理要原样转发 Host，DSH 要信任这个 Host。'
+            + '两者用的是同一个域名，也就是上面填的那个。',
+          ),
+        ),
+      ]
+
+      /** Which tab body to render; kept explicit so a new mode is not forgotten. */
+      const tabBody = mode === 'token' ? tokenTab : mode === 'reverse' ? reverseTab : frpTab
+
       return h('div', { className: 'drt-page' },
         h('style', null, styles),
         h('div', { className: 'drt-modes' },
@@ -627,7 +729,7 @@ window.__ModuleLoader__.load({
             onClick: () => setMode(m.id),
           }, m.label)),
         ),
-        mode === 'token' ? tokenTab : frpTab,
+        tabBody,
       )
     }
 return {

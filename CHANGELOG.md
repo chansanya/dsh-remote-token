@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0
+
+### A tab for the plain reverse-proxy case
+
+Not every deployment needs a tunnel. On a cloud server the box already has a
+public address, so Caddy or nginx can forward straight to the loopback listener
+— no frp, and no `0.0.0.0` bind (which DSH refuses anyway).
+
+The new tab carries a ready Caddyfile, an nginx server block, and the matching
+`dsh web` invocation, all filled in with the domain from the frp tab.
+
+The nginx block includes `Upgrade` and `Connection`: the session rides a
+WebSocket, and a proxy that drops those headers breaks it after the first page
+load — a failure that looks like a DSH bug rather than a proxy misconfiguration.
+
 ## 1.1.2
 
 ### The frp tab now asks for the transport first

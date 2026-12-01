@@ -92,29 +92,69 @@ Other properties:
 
 > **This page hands out a credential.** Anyone who can log into DSH can read the login link, and the lookup key alone grants the same access. Keep the DSH listener on `127.0.0.1` and terminate TLS in front; never expose the listener directly.
 
-## Using it with a reverse proxy
+## Reaching it from outside
+
+Two shapes, and the settings page has a tab for each.
+
+### Direct reverse proxy (a server with its own public address)
+
+No tunnel and no `0.0.0.0` bind: Caddy or nginx listens on the public address and
+forwards to the loopback listener.
+
+```caddy
+# Caddyfile — certificates and HTTPS are automatic
+dsh.example.com {
+    reverse_proxy 127.0.0.1:3080
+}
+```
+
+```nginx
+# nginx — Upgrade/Connection are required, the session rides a WebSocket
+location / {
+    proxy_pass http://127.0.0.1:3080;
+    proxy_set_header Host $host;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+The proxy must forward `Host` unchanged, and DSH must trust that name — the two
+sides of one agreement:
 
 ```bash
-# Advertise the public URL and trust its authority, in one command:
-dsh web --port 3080 --host 127.0.0.1 \
+dsh web --port 3080 --host 127.0.0.1 --no-open \
   --public-url https://dsh.example.com/ \
   --trusted-host dsh.example.com
 ```
 
-Equivalently, set the same two values through this settings page.
+### frp tunnel (no public address on the box)
 
-Then point your tunnel at `127.0.0.1:3080`:
+**TCP** gives the proxy its own port, so the visitor's URL carries it —
+`http://dsh.example.com:9568/`:
 
 ```ini
-# frp
 [dsh]
 type = tcp
 local_ip = 127.0.0.1
 local_port = 3080
-remote_port = 3080
+remote_port = 9568
 ```
 
-Terminate TLS in front (nginx, Caddy, Cloudflare) — never serve this over plain HTTP to the internet.
+**HTTP** shares frps' single `vhost_http_port` and tells services apart by domain
+alone — `http://frp.example.com:9521/`:
+
+```ini
+[dsh]
+type = http
+local_ip = 127.0.0.1
+local_port = 3080
+custom_domains = frp.example.com
+```
+
+The settings page generates whichever stanza matches the transport you pick.
+
+Whichever shape you use, terminate TLS in front (Caddy, nginx, Cloudflare) — never serve this over plain HTTP to the internet.
 
 ## Running on a server (Linux, container)
 
