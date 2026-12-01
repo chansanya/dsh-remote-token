@@ -619,21 +619,45 @@ export function apply(ctx, config) {
         replyJson(res, 404, { ok: false, message: '未设置密钥' })
         return
       }
+
+      // A header is the tidy way; `?key=` exists so the route can be opened in
+      // a browser, where headers cannot be typed. The query form leaves the key
+      // in history and any access log, which is why the page warns about it.
       const suppliedHeader = req.headers['x-remote-key']
-      const supplied = Array.isArray(suppliedHeader) ? suppliedHeader[0] : suppliedHeader
+      const fromHeader = Array.isArray(suppliedHeader) ? suppliedHeader[0] : suppliedHeader
+      let fromQuery
+      try {
+        fromQuery = new URL(req.url ?? '/', 'http://localhost').searchParams.get('key') ?? undefined
+      } catch {
+        fromQuery = undefined
+      }
+      const supplied = typeof fromHeader === 'string' && fromHeader !== '' ? fromHeader : fromQuery
+
       if (!safeEqual(supplied, expected)) {
-        void trace('lookup rejected: key mismatch')
-        // No body detail: a wrong key learns nothing about the right one.
+        // Log only which channel was used, never the value.
+        void trace(`lookup rejected: key mismatch (via ${fromHeader ? 'header' : fromQuery ? 'query' : 'none'})`)
         replyJson(res, 401, { ok: false, message: '密钥不正确' })
         return
       }
+
       try {
         const settings = currentSettings(ctx)
         const links = loginLinks(ctx, settings.publicAddress)
         if (links === undefined) throw new Error('Web 端口尚未绑定')
+        // A browser hitting this route wants the destination, not a JSON blob,
+        // so a plain navigation gets a redirect; anything asking for JSON or
+        // carrying the header gets the payload.
+        const wantsJson = String(req.headers.accept ?? '').includes('application/json')
+          || fromHeader !== undefined
+        const target = links.remoteUrl ?? links.localUrl
+        if (!wantsJson) {
+          res.writeHead(302, { location: target, 'cache-control': 'no-store' })
+          res.end()
+          return
+        }
         replyJson(res, 200, {
           ok: true,
-          url: links.remoteUrl ?? links.localUrl,
+          url: target,
           localUrl: links.localUrl,
           token: links.token,
           publicAddress: settings.publicAddress,
