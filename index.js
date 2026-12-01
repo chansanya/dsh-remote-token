@@ -184,12 +184,11 @@ function normalizeAuthorities(values) {
   return [...new Set(list)]
 }
 
-/** The rows' current config as the page shows them, read from the mounted entries. */
+/** The rows' current config as the page shows them, read from the editor's own rows. */
 function currentSettings(ctx) {
-  const entries = [...(ctx.loader?.entries?.() ?? [])]
-  // An entry reached through a group carries an `include:` prefix in its id,
-  // while the patch row id stays bare; accept both spellings.
-  const byId = id => entries.find(entry => entry.id === id || entry.id === `include:${id}`)?.options?.config ?? {}
+  const editor = ctx.get('configEditor')
+  const rows = typeof editor?.entries === 'function' ? editor.entries() : []
+  const byId = id => rows.find(entry => entry.options?.id === id)?.options?.config ?? {}
   const token = byId(TOKEN_ENTRY_ID)
   const connection = byId(CONNECTION_ENTRY_ID)
   return {
@@ -310,14 +309,15 @@ export function apply(ctx, config) {
   })
 
   /**
-   * Resolve a loader entry by its row id.
+   * Resolve an addressable profile row for the config editor.
    *
-   * An entry reached through a group carries the `include:` prefix in
-   * `entry.id` (`include:connection`, `include:dsh-remote-token`), while its
-   * patch row id stays bare. Both spellings must resolve, or a save that runs
-   * inside an include would never find the row it owns.
+   * `ctx.loader.entries()` returns live Loader entries, but `configEditor.edit`
+   * only accepts the rows `configEditor.entries()` reports: those whose parent
+   * fiber is the `include` group. Passing a Loader entry makes the editor
+   * reconcile a non-string id and fail with `id.split is not a function`.
    */
-  const findEntry = (rows, id) => rows.find(entry => entry.id === id || entry.id === `include:${id}`)
+  const findConfigRow = (editor, id) =>
+    editor.entries().find(entry => entry.options.id === id)
 
   /** The profile's own entries, remounted from their file so the new config applies now. */
   const remount = async () => {
@@ -325,7 +325,9 @@ export function apply(ctx, config) {
     if (loader?.update === undefined) throw new Error('当前 profile 没有 Loader，无法应用配置')
     const rows = [...loader.entries()]
     for (const id of [TOKEN_ENTRY_ID, CONNECTION_ENTRY_ID]) {
-      const entry = findEntry(rows, id)
+      // Remounting takes a Loader entry, which is the opposite of the editor's
+      // row shape; match on the patch id, with or without the include prefix.
+      const entry = rows.find(row => row.options?.id === id || row.id === id || row.id === `include:${id}`)
       if (entry !== undefined) await loader.update(entry)
     }
   }
@@ -342,12 +344,12 @@ export function apply(ctx, config) {
     const address = addressText === '' ? undefined : parsePublicAddress(addressText)
     const typed = normalizeAuthorities(body?.trustedHosts)
 
-    const loader = ctx.loader
     const editor = ctx.get('configEditor')
-    if (editor === undefined || loader?.entries === undefined) throw new Error('当前 profile 不能保存配置')
-    const rows = [...loader.entries()]
-    const tokenEntry = findEntry(rows, TOKEN_ENTRY_ID)
-    const connectionEntry = findEntry(rows, CONNECTION_ENTRY_ID)
+    if (editor === undefined || typeof editor.edit !== 'function') {
+      throw new Error('当前 profile 不能保存配置')
+    }
+    const tokenEntry = findConfigRow(editor, TOKEN_ENTRY_ID)
+    const connectionEntry = findConfigRow(editor, CONNECTION_ENTRY_ID)
     if (tokenEntry === undefined || connectionEntry === undefined) {
       const missing = [
         tokenEntry === undefined ? TOKEN_ENTRY_ID : undefined,
