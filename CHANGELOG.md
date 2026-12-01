@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- **The frp tab asks for the transport first.** TCP and HTTP are not
+  interchangeable: TCP gives the proxy its own port, so the address carries it
+  (`http://dsh.example.com:9568/`), while HTTP shares frps' single vhost port
+  and separates services by domain alone (`http://frp.example.com:9521/`).
+  The fields now follow the choice — a remote port for TCP, the frps vhost port
+  for HTTP — instead of one address field the plugin had to guess apart.
+- The visitor URL is derived from those fields and shown above the generated
+  stanza, so the address and the config cannot disagree.
 ## 1.0.0
 
 First public release.

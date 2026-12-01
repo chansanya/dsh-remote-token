@@ -211,7 +211,12 @@ window.__ModuleLoader__.load({
       const [extraHosts, setExtraHosts] = useState('')
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState(undefined)
-      const [transport, setTransport] = useState('http')
+      // Which frp transport the profile uses; decides which fields apply.
+      const [frpKind, setFrpKind] = useState('tcp')
+      // TCP claims its own remote port; HTTP shares frps' vhost port. Kept as
+      // text so an empty box means "unset" rather than 0.
+      const [remotePortDraft, setRemotePortDraft] = useState('')
+      const [vhostPortDraft, setVhostPortDraft] = useState('')
 
       const [keyDraft, setKeyDraft] = useState(() => snapshot?.lookupKey || '')
       const [keyBusy, setKeyBusy] = useState(false)
@@ -237,10 +242,21 @@ window.__ModuleLoader__.load({
       // already typed is never overwritten.
       useEffect(() => {
         if (snapshot === undefined) return
-        setAddress(previous => previous === '' ? (snapshot.publicAddress || '') : previous)
-        // Show the fence as stored, minus the public address (which the field
-        // above already represents). Seeded once, like the address, so a value
-        // the user is editing is never overwritten.
+        // The stored address carries a port for TCP and none for HTTP, but the
+        // domain field wants the host alone; the port has its own box.
+        setAddress(previous => previous === ''
+          ? String(snapshot.publicAddress || '').replace(/:\d+$/u, '')
+          : previous)
+        setFrpKind(snapshot.frpKind === 'http' ? 'http' : 'tcp')
+        setRemotePortDraft(previous => previous === ''
+          ? (snapshot.publicPort === undefined ? '' : String(snapshot.publicPort))
+          : previous)
+        setVhostPortDraft(previous => previous === ''
+          ? (snapshot.vhostPort === undefined ? '' : String(snapshot.vhostPort))
+          : previous)
+        // Show the fence as stored, minus the public authority (which the domain
+        // field already represents). Seeded once, like the rest, so a value the
+        // user is editing is never overwritten.
         setExtraHosts(previous => previous === ''
           ? (snapshot.trustedHosts || [])
               .filter(host => host !== snapshot.publicAddress)
@@ -263,20 +279,36 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setMessage(undefined)
         try {
+          // The server stores one authority: TCP appends the remote port, HTTP
+          // uses the bare domain (frps routes on the name, and the vhost port is
+          // not part of the Host a visitor sends).
+          const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
+          const remotePort = Number.parseInt(remotePortDraft, 10)
+          const vhostPort = Number.parseInt(vhostPortDraft, 10)
+          const authority = frpKind === 'tcp' && Number.isInteger(remotePort)
+            ? `${domain}:${remotePort}`
+            : domain
+
           const response = await fetch(SAVE_ROUTE, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
-              publicAddress: address.trim(),
+              publicAddress: authority,
               trustedHosts: extraHosts,
+              frpKind,
+              vhostPort: frpKind === 'http' && Number.isInteger(vhostPort) ? vhostPort : undefined,
             }),
           })
           const body = await response.json()
           if (!body.ok) throw new Error(body.message || '保存失败')
-          setAddress(body.publicAddress || '')
-          // The address is folded into the list server-side; show the result so
+          setAddress(String(body.publicAddress || '').replace(/:\d+$/u, ''))
+          if (body.publicPort !== undefined) setRemotePortDraft(String(body.publicPort))
+          if (body.vhostPort !== undefined) setVhostPortDraft(String(body.vhostPort))
+          // The authority is folded into the list server-side; show the result so
           // the page matches what was stored.
-          setExtraHosts(Array.isArray(body.trustedHosts) ? body.trustedHosts.join('\n') : extraHosts)
+          setExtraHosts(Array.isArray(body.trustedHosts)
+            ? body.trustedHosts.filter(host => host !== body.publicAddress).join('\n')
+            : extraHosts)
           setMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
           setMessage({ kind: 'err', text: String(error?.message || error) })
@@ -483,29 +515,89 @@ window.__ModuleLoader__.load({
       ]
 
       const transportTabs = [
-        { id: 'http', label: 'HTTP' },
         { id: 'tcp', label: 'TCP' },
+        { id: 'http', label: 'HTTP' },
       ]
 
+      /** Why the two transports need different fields. */
+      const transportHint = {
+        tcp: 'frps 给本服务单独占用一个端口，访问地址带那个端口。',
+        http: '所有 HTTP 代理共用 frps 的一个端口，靠域名区分服务。',
+      }
+
       /**
-       * The address field feeds both the advertised URL and the trust fence;
-       * the extra field adds the other ways the same instance is reached.
+       * The address a visitor types, derived from the transport rather than
+       * stored: it follows from the domain plus whichever port that transport
+       * uses, so it updates as the fields are edited.
+       */
+      const accessUrl = (() => {
+        const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
+        if (domain === '') return undefined
+        if (frpKind === 'http') {
+          const port = Number.parseInt(vhostPortDraft, 10)
+          return Number.isInteger(port) ? `http://${domain}:${port}/` : `http://${domain}/`
+        }
+        const port = Number.parseInt(remotePortDraft, 10)
+        return Number.isInteger(port) ? `http://${domain}:${port}/` : undefined
+      })()
+
+      /**
+       * The form feeds both the advertised URL and the trust fence; the extra
+       * field adds the other ways the same instance is reached.
        */
       const frpTab = [
         h('div', { className: 'drt-card' },
+          // The transport comes first because it decides which fields matter:
+          // TCP claims its own port, HTTP shares frps' vhost port and separates
+          // services by domain alone.
+          h('div', { className: 'drt-field' },
+            h('div', { className: 'drt-label' }, '代理类型'),
+            h('div', { className: 'drt-tabs' },
+              transportTabs.map(t => h('button', {
+                key: t.id,
+                type: 'button',
+                className: 'drt-tab',
+                'data-active': String(frpKind === t.id),
+                onClick: () => setFrpKind(t.id),
+              }, t.label)),
+            ),
+            h('div', { className: 'drt-hint' },
+              transportHint[frpKind] || '',
+            ),
+          ),
           h(Field, {
-            label: '公网地址',
+            label: '域名',
             value: address,
             onChange: setAddress,
-            placeholder: 'dsh.example.com:9568',
+            placeholder: 'dsh.example.com',
+            hint: frpKind === 'tcp'
+              ? '访问地址为 域名:远程端口'
+              : '访问地址为 域名:frps 的 vhost 端口，多个服务靠域名区分',
           }),
+          frpKind === 'http'
+            ? h(Field, {
+                label: 'frps 的 vhost 端口',
+                value: vhostPortDraft,
+                onChange: setVhostPortDraft,
+                placeholder: '9521',
+                hint: 'frps 配置里的 vhost_http_port，所有 HTTP 代理共用',
+                rows: 1,
+              })
+            : h(Field, {
+                label: '远程端口',
+                value: remotePortDraft,
+                onChange: setRemotePortDraft,
+                placeholder: '9568',
+                hint: 'frps 上为本服务占用的端口',
+                rows: 1,
+              }),
           h(Field, {
             label: '其他信任主机',
             value: extraHosts,
             onChange: setExtraHosts,
             placeholder: '192.168.1.10:3080\nnas.local',
             rows: 3,
-            hint: '每行一个，用于局域网、内网域名等；公网地址会自动加入',
+            hint: '每行一个，用于局域网、内网域名等；上面的域名会自动加入',
           }),
           h('div', { className: 'drt-actions' },
             h('button', {
@@ -521,20 +613,19 @@ window.__ModuleLoader__.load({
         ),
 
         h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-tabs' },
-            transportTabs.map(t => h('button', {
-              key: t.id,
-              type: 'button',
-              className: 'drt-tab',
-              'data-active': String(transport === t.id),
-              onClick: () => setTransport(t.id),
-            }, t.label)),
-          ),
+          h('div', { className: 'drt-label' }, '访问地址'),
+          accessUrl
+            ? h('div', { className: 'drt-value' },
+                h('code', { className: 'drt-code' }, accessUrl),
+                h(CopyButton, { text: accessUrl }),
+              )
+            : h('div', { className: 'drt-warn' }, '填写域名后生成'),
+          h('div', { className: 'drt-label', style: { marginTop: '6px' } }, 'frpc 配置'),
           snapshot
-            ? h('pre', { className: 'drt-block' }, frpc[transport] || '（暂无）')
+            ? h('pre', { className: 'drt-block' }, frpc[frpKind] || '（暂无）')
             : h('div', { className: 'drt-hint' }, '等待端口…'),
-          frpc[transport]
-            ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc[transport] }))
+          frpc[frpKind]
+            ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc[frpKind] }))
             : null,
         ),
       ]

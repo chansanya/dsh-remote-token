@@ -191,7 +191,8 @@ function localGuard(ctx, req) {
 }
 
 /** Constant-time string compare that never throws on a length mismatch. */
-function safeEqual(actual, expected) {  if (typeof actual !== 'string' || typeof expected !== 'string') return false
+function safeEqual(actual, expected) {
+  if (typeof actual !== 'string' || typeof expected !== 'string') return false
   const a = Buffer.from(actual, 'utf8')
   const b = Buffer.from(expected, 'utf8')
   if (a.length !== b.length) {
@@ -326,75 +327,94 @@ function currentSettings(ctx) {
   const byId = id => rows.find(entry => entry.options?.id === id)?.options?.config ?? {}
   const token = byId(TOKEN_ENTRY_ID)
   const connection = byId(CONNECTION_ENTRY_ID)
+  const frpKind = token.frpKind === 'http' ? 'http' : 'tcp'
   return {
     // Older installs stored the field as `publicHost`; read both so a saved
     // address still shows up after an upgrade.
     publicAddress: String(token.publicAddress ?? token.publicHost ?? '').trim(),
     trustedHosts: Array.isArray(connection.trustedHosts) ? connection.trustedHosts : [],
+    frpKind,
+    vhostPort: Number.isInteger(token.vhostPort) ? token.vhostPort : undefined,
   }
 }
 
 /**
- * Build an frpc `[[proxies]]` stanza for one transport.
+ * Build an frpc `[[proxies]]` stanza.
  *
  * Every variant forwards to the loopback listener DSH actually bound, because
- * the Host refuses a wildcard bind. The differences are only in how frps
- * presents the service back to the world:
+ * the Host refuses a wildcard bind. What differs is how frps presents the
+ * service back to the world, and the two are not interchangeable:
  *
- *  - `tcp`  publishes one remote port; the visitor's URL carries that port.
- *  - `http` shares `vhost_http_port` and routes by `customDomains`.
- *  - `https` shares `vhost_https_port`; TLS terminates at frps.
+ *  - `tcp` gives the proxy its **own** `remotePort` on frps. The domain can be
+ *    any name that resolves there, and the visitor's URL carries the port:
+ *    `http://dsh.example.com:9568/`
+ *  - `http` shares frps' single `vhost_http_port` and routes by
+ *    `customDomains`, so the **domain** is what distinguishes one service from
+ *    another and the port is the same for all of them:
+ *    `http://frp.example.com:9521/`
  *
- * @param kind - the transport the user selected.
- * @param links - output of {@link loginLinks}, carrying the public facts.
+ * The two URL shapes follow from that, which is why the page asks for different
+ * fields per transport instead of taking one address and guessing.
+ *
+ * @param {object} spec
+ * @param {'tcp'|'http'} spec.kind - transport the user selected.
+ * @param {string} spec.domain - host name for the visitor.
+ * @param {number|undefined} spec.remotePort - TCP only: frps port to claim.
+ * @param {number|undefined} spec.vhostPort - HTTP only: frps `vhost_http_port`.
+ * @param {number|undefined} spec.localPort - the listener DSH bound.
  * @returns the stanza text, or a comment explaining what is still missing.
  */
-function frpcProxy(kind, links) {
-  if (links === undefined || links.localPort === undefined) {
-    return '# 尚未取到本地监听端口，无法生成配置'
-  }
-  if (links.publicHostname === undefined) {
-    return '# 请先在上面填写公网地址，例如 dsh.example.com:7000'
+function frpcProxy(spec) {
+  const { kind, domain, remotePort, vhostPort, localPort } = spec
+  if (localPort === undefined) return '# 尚未取到本地监听端口，无法生成配置'
+  if (domain === undefined || domain === '') {
+    return '# 请先填写域名，例如 dsh.example.com'
   }
 
   const name = 'dsh-web'
   const localIp = '127.0.0.1'
-  const port = links.publicPort
 
   if (kind === 'http') {
+    // frpc does not name vhost_http_port — that lives on frps. The value is only
+    // used to print the address a visitor would type, so leaving it out is not
+    // an error here.
     return [
       '[[proxies]]',
       `name = "${name}-http"`,
       'type = "http"',
       `localIP = "${localIp}"`,
-      `localPort = ${links.localPort}`,
-      `customDomains = ["${links.publicHostname}"]`,
+      `localPort = ${localPort}`,
+      `customDomains = ["${domain}"]`,
     ].join('\n')
   }
 
-  if (kind === 'https') {
-    return [
-      '[[proxies]]',
-      `name = "${name}-https"`,
-      'type = "https"',
-      `localIP = "${localIp}"`,
-      `localPort = ${links.localPort}`,
-      `customDomains = ["${links.publicHostname}"]`,
-    ].join('\n')
+  if (remotePort === undefined) {
+    return '# TCP 模式需要远程端口，例如 9568'
   }
-
-  if (port === undefined) {
-    return '# TCP 模式需要端口，请把公网地址写成 主机:端口，例如 dsh.example.com:7000'
-  }
-
   return [
     '[[proxies]]',
     `name = "${name}"`,
     'type = "tcp"',
     `localIP = "${localIp}"`,
-    `localPort = ${links.localPort}`,
-    `remotePort = ${port}`,
+    `localPort = ${localPort}`,
+    `remotePort = ${remotePort}`,
   ].join('\n')
+}
+
+/**
+ * The URL a visitor types, derived from the transport.
+ *
+ * TCP carries its own port, so the address is `domain:remotePort`. HTTP shares
+ * frps' vhost port, so the address is `domain:vhostPort` — and when vhostPort is
+ * unknown the address is `domain` alone rather than a wrong number.
+ */
+function publicUrlFor(spec) {
+  const { kind, domain, remotePort, vhostPort } = spec
+  if (domain === undefined || domain === '') return undefined
+  if (kind === 'http') {
+    return vhostPort === undefined ? `http://${domain}/` : `http://${domain}:${vhostPort}/`
+  }
+  return remotePort === undefined ? undefined : `http://${domain}:${remotePort}/`
 }
 
 export function apply(ctx, config) {
@@ -520,16 +540,28 @@ export function apply(ctx, config) {
       ? ''
       : address.secure ? `https://${address.authority}` : address.authority
 
+    // The transport choice and the vhost port belong to the profile, not the
+    // page: they decide what the generated stanza looks like and what address a
+    // visitor types, so they must survive a reload.
+    const frpKind = body?.frpKind === 'http' ? 'http' : 'tcp'
+    const vhostPort = Number.isInteger(body?.vhostPort) && body.vhostPort > 0 && body.vhostPort <= 65535
+      ? body.vhostPort
+      : undefined
+
     await editor.edit(tokenEntry, current => ({
       ...current,
       publicAddress: storedAddress,
+      frpKind,
+      ...(vhostPort === undefined ? { vhostPort: undefined } : { vhostPort }),
     }))
     await editor.edit(connectionEntry, current => ({ ...current, trustedHosts }))
     await remount()
-    void trace(`saved publicAddress=${storedAddress || 'empty'} trustedHosts=${trustedHosts.join(',') || 'none'}`)
+    void trace(`saved publicAddress=${storedAddress || 'empty'} kind=${frpKind} trustedHosts=${trustedHosts.join(',') || 'none'}`)
     return {
       publicAddress: storedAddress,
       trustedHosts,
+      frpKind,
+      vhostPort,
       ...(loginLinks(ctx, storedAddress) ?? {}),
     }
   }
@@ -578,6 +610,17 @@ export function apply(ctx, config) {
         // forget it. Anyone able to call this can read the credentials file
         // anyway.
         const key = await readLookupKey(ctx)
+        // One spec per transport so the page can preview each without asking
+        // the server again, and so the shapes stay visibly different.
+        const specFor = kind => ({
+          kind,
+          domain: links.publicHostname,
+          remotePort: links.publicPort,
+          vhostPort: settings.vhostPort,
+          localPort: links.localPort,
+        })
+        const tcpSpec = specFor('tcp')
+        const httpSpec = specFor('http')
         replyJson(res, 200, {
           ok: true,
           ...settings,
@@ -585,9 +628,12 @@ export function apply(ctx, config) {
           lookupKey: key ?? '',
           lookupKeyConfigured: key !== undefined,
           frpc: {
-            tcp: frpcProxy('tcp', links),
-            http: frpcProxy('http', links),
-            https: frpcProxy('https', links),
+            tcp: frpcProxy(tcpSpec),
+            http: frpcProxy(httpSpec),
+          },
+          publicUrl: {
+            tcp: publicUrlFor(tcpSpec),
+            http: publicUrlFor(httpSpec),
           },
         })
       } catch (error) {
