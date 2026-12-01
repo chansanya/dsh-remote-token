@@ -56,6 +56,44 @@ window.__ModuleLoader__.load({
       return { snapshot, error, reload: () => setSnapshot(readSnapshot()) }
     }
 
+    /**
+     * Copy text to the clipboard.
+     *
+     * `navigator.clipboard` only exists in a secure context, and a reverse-proxy
+     * visitor is often on plain http, so fall back to a hidden textarea plus
+     * `execCommand('copy')`, which still works there.
+     *
+     * @returns Promise<boolean> whether the copy succeeded.
+     */
+    function copyText(text) {
+      if (!text) return Promise.resolve(false)
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(
+          () => true,
+          () => legacyCopy(text),
+        )
+      }
+      return Promise.resolve(legacyCopy(text))
+    }
+
+    function legacyCopy(text) {
+      try {
+        const area = document.createElement('textarea')
+        area.value = text
+        area.setAttribute('readonly', '')
+        area.style.position = 'fixed'
+        area.style.top = '-1000px'
+        area.style.opacity = '0'
+        document.body.appendChild(area)
+        area.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(area)
+        return ok
+      } catch {
+        return false
+      }
+    }
+
     function CopyButton({ text }) {
       const [copied, setCopied] = useState(false)
       useEffect(() => {
@@ -69,11 +107,7 @@ window.__ModuleLoader__.load({
         className: 'drt-btn',
         disabled: !text,
         onClick: () => {
-          if (!text) return
-          navigator.clipboard?.writeText(text).then(
-            () => setCopied(true),
-            () => setCopied(false),
-          )
+          copyText(text).then(ok => setCopied(ok))
         },
       }, copied ? '已复制' : '复制')
     }
@@ -193,7 +227,7 @@ window.__ModuleLoader__.load({
       /** Copy without the button's own state; the icon shows the tick instead. */
       const copySilent = (text) => {
         if (!text) return
-        navigator.clipboard?.writeText(text).catch(() => {})
+        void copyText(text)
       }
 
       // The read is a request, so the values land after the first paint. Seed the
@@ -302,14 +336,26 @@ window.__ModuleLoader__.load({
         { id: 'curl', label: '命令行验证' },
       ]
 
+      /**
+       * Generate a 192-bit key as base64url.
+       *
+       * `crypto.getRandomValues` is available in every context including plain
+       * http (only `crypto.subtle` requires a secure origin), so this works on
+       * a proxied page too.
+       */
       const generateKey = () => {
-        const bytes = new Uint8Array(24)
-        crypto.getRandomValues(bytes)
-        setKeyDraft(
-          btoa(String.fromCharCode(...bytes))
-            .replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, ''),
-        )
-        setKeyMessage(undefined)
+        try {
+          const bytes = new Uint8Array(24)
+          crypto.getRandomValues(bytes)
+          let binary = ''
+          for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i])
+          setKeyDraft(
+            btoa(binary).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, ''),
+          )
+          setKeyMessage(undefined)
+        } catch (error) {
+          setKeyMessage({ kind: 'err', text: `无法生成随机密钥：${String(error?.message || error)}` })
+        }
       }
 
       const styles = `

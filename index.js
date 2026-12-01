@@ -122,6 +122,65 @@ async function writeLookupKey(ctx, value) {
   }))
 }
 
+/**
+ * Whether a request came from the machine itself.
+ *
+ * The peer address is not enough: a reverse proxy forwards over loopback, so a
+ * remote visitor's request also arrives from 127.0.0.1. The Host header is what
+ * separates them — a local visit names the listener (`127.0.0.1:port`,
+ * `localhost:port`, `[::1]:port`), while a proxied visit names the public
+ * authority.
+ *
+ * Both frp transports are covered: TCP forwards the Host untouched, HTTP has
+ * frps rewrite it to the configured domain, and neither names loopback.
+ */
+function isLocalRequest(req) {
+  const host = String(req.headers?.host ?? '').trim().toLowerCase()
+  if (host === '') return false
+  const bare = host.startsWith('[') ? host.replace(/\]:\d+$/u, ']') : host.replace(/:\d+$/u, '')
+  return bare === 'localhost' || bare === '[::1]' || bare === '::1'
+    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u.test(bare)
+}
+
+/**
+ * Guard a route with the Harness's own browser authentication.
+ *
+ * `connection.requestRejection` runs the same Host/Origin fence and signed
+ * cookie check the shipped `/api` uses, so a route guarded by it accepts any
+ * session that could already reach the page — loopback or proxied.
+ *
+ * The Host check alone is not a reliable fence: a caller can send
+ * `Host: 127.0.0.1`, and both frp transports (TCP forwarding the header, HTTP
+ * rewriting it to the public domain) arrive from the loopback peer.
+ *
+ * @returns undefined when the request may proceed, else the status to send.
+ */
+function sessionGuard(ctx, req) {
+  const connection = ctx.get('connection')
+  if (typeof connection?.requestRejection === 'function') {
+    try {
+      return connection.requestRejection({ headers: req.headers })
+    } catch {
+      // A throwing fence must not become an open door.
+      return 403
+    }
+  }
+  // Without the service there is no cookie check to lean on; fall back to the
+  // loopback name, which at least keeps a proxied visitor out.
+  return isLocalRequest(req) ? undefined : 403
+}
+
+/**
+ * Guard a route that acts on the host itself: launching a process, changing a
+ * credential. These must stay reachable only from the machine, on top of the
+ * session check, because the action has effects a remote viewer must not cause.
+ */
+function localGuard(ctx, req) {
+  const session = sessionGuard(ctx, req)
+  if (session !== undefined) return session
+  return isLocalRequest(req) ? undefined : 403
+}
+
 /** Constant-time string compare that never throws on a length mismatch. */
 function safeEqual(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false
@@ -479,10 +538,9 @@ export function apply(ctx, config) {
      * Loopback-only: it launches a process on the host.
      */
     webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: REVEAL_ROUTE, handler: async (req, res) => {
-      const remote = String(req.socket?.remoteAddress ?? '')
-      const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.')
-      if (!loopback) {
-        replyJson(res, 403, { ok: false, message: '仅允许本机操作' })
+      const rejected = localGuard(ctx, req)
+      if (rejected !== undefined) {
+        replyJson(res, rejected, { ok: false, message: '仅允许本机操作' })
         return
       }
       try {
@@ -537,10 +595,11 @@ export function apply(ctx, config) {
      * holds a cookie but this route deliberately stays a local surface.
      */
     webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: DATA_ROUTE, handler: async (req, res) => {
-      const remote = String(req.socket?.remoteAddress ?? '')
-      const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.')
-      if (!loopback) {
-        replyJson(res, 403, { ok: false, message: '仅允许本机读取' })
+      // Read-only: any session that can already open this page may read its own
+      // login link, including a proxied visitor.
+      const rejected = sessionGuard(ctx, req)
+      if (rejected !== undefined) {
+        replyJson(res, rejected, { ok: false, message: '请先登录' })
         return
       }
       try {
@@ -589,10 +648,9 @@ export function apply(ctx, config) {
      * configuring their own key, never a remote action.
      */
     webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: KEY_ROUTE, handler: async (req, res) => {
-      const remote = String(req.socket?.remoteAddress ?? '')
-      const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.')
-      if (!loopback) {
-        replyJson(res, 403, { ok: false, message: '仅允许本机设置密钥' })
+      const rejected = localGuard(ctx, req)
+      if (rejected !== undefined) {
+        replyJson(res, rejected, { ok: false, message: '仅允许本机设置密钥' })
         return
       }
       try {

@@ -70,11 +70,25 @@ The second path is what makes the desktop app usable: without it the page would 
 
 ## Security
 
-- `GET /dsh-remote-token/data` accepts **loopback callers only** (`127.x`, `::1`). It carries no secret, so the peer address is the fence. A proxied public visit gets 403.
-- `POST /dsh-remote-token/save` writes only to the profile's own patch rows through the config editor, and validates authorities before writing.
-- The token itself is never stored. It lives in process memory and changes on restart.
+Routes are guarded at two levels, and the distinction matters behind a proxy: **a reverse proxy forwards over loopback, so every request arrives from `127.0.0.1`.** Neither the peer address nor the `Host` header is a reliable fence on its own — `Host` can be forged.
 
-> **This page hands out a credential.** Anything that can reach that route on loopback can read it and log in as you. Keep the port bound to `127.0.0.1`; do not expose the DSH listener directly to a network.
+| Route | Guard | Reachable from |
+|---|---|---|
+| `GET /dsh-remote-token/data` | DSH session (Host/Origin fence + signed cookie) | any logged-in session, local or proxied |
+| `POST /dsh-remote-token/save` | DSH session | any logged-in session |
+| `POST /dsh-remote-token/reveal` | session **and** loopback Host | the machine only |
+| `POST /dsh-remote-token/key` | session **and** loopback Host | the machine only |
+| `GET /dsh-remote-token/token` | the lookup key | anyone holding the key |
+
+The two host-side routes stay loopback-only because they launch a process and change a credential; a remote viewer has no business causing either. Everything else leans on the session DSH already issued, which is why a proxied visitor can still read their own login link.
+
+Other properties:
+
+- The launch token is never stored. It lives in process memory and changes on restart.
+- The lookup key is kept in credentials, compared in constant time, and never logged — only which channel supplied it.
+- `?key=` is accepted so an address bar works; a plain navigation redirects to the login URL instead of printing JSON.
+
+> **This page hands out a credential.** Anyone who can log into DSH can read the login link, and the lookup key alone grants the same access. Keep the DSH listener on `127.0.0.1` and terminate TLS in front; never expose the listener directly.
 
 ## Using it with a reverse proxy
 

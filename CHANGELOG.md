@@ -1,0 +1,33 @@
+# Changelog
+
+## 1.8.0
+
+Security and portability pass before making the plugin public.
+
+- **Guards no longer trust the peer address alone.** Behind a reverse proxy every request arrives from `127.0.0.1`, so the loopback check admitted proxied visitors. Routes that read state now use DSH's own session check (`connection.requestRejection`), and the two host-side routes (`reveal`, `key`) additionally require a loopback `Host`.
+- **Copy falls back when `navigator.clipboard` is unavailable.** It only exists in a secure context, so a proxied page on plain http could not copy at all; a hidden textarea plus `execCommand('copy')` covers that.
+- **Key generation no longer spreads the byte array** into `String.fromCharCode`, which would overflow the stack for a longer key, and reports a failure instead of throwing.
+- Docs: the security section now states which routes are session-scoped and which are host-only, and why the peer address is not a fence.
+
+## 1.7.2
+
+- Verification forms switch with tabs instead of stacking.
+
+## 1.7.0
+
+- The lookup route accepts `?key=` so a browser address bar works; a plain navigation redirects to the login URL, a JSON caller still gets the payload.
+- A copy-ready `curl` command and browser link are shown on the page.
+
+## 1.6.0
+
+- A stored key is readable again, so forgetting it no longer forces a reset that invalidates every configured client.
+
+## 1.5.0
+
+- Settings split into an access-token tab and an frp tab.
+- The frp tab asks for the public address once; it feeds both the trust fence and the advertised URL.
+- Generated frpc config for HTTP and TCP transports.
+
+## 1.0.0
+
+- First release: show the current login link in Settings for a reverse-proxied deployment.

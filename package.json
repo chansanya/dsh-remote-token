@@ -1,6 +1,6 @@
 {
   "name": "dsh-remote-token",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "type": "module",
   "description": "Show the current DeepSeek Harness Web login link in Settings, and set the public host / trusted hosts for a reverse-proxied deployment.",
   "repository": {
@@ -34,6 +34,7 @@
     "locale",
     "README.md",
     "README.zh.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "dsh": {
@@ -52,5 +53,8 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.0.1 || 4.0.2 || 4.0.4 || 4.0.5 || 4.1.0",
     "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
