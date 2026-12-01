@@ -546,6 +546,7 @@ window.__ModuleLoader__.load({
        * field adds the other ways the same instance is reached.
        */
       const frpTab = [
+        // Card 1 — how the tunnel presents this instance.
         h('div', { className: 'drt-card' },
           // The transport comes first because it decides which fields matter:
           // TCP claims its own port, HTTP shares frps' vhost port and separates
@@ -591,8 +592,13 @@ window.__ModuleLoader__.load({
                 hint: 'frps 上为本服务占用的端口',
                 rows: 1,
               }),
+        ),
+
+        // Card 2 — the fence. A separate concern from the tunnel: these are the
+        // other names the same instance answers to, not part of the frp setup.
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-label' }, '其他信任主机'),
           h(Field, {
-            label: '其他信任主机',
             value: extraHosts,
             onChange: setExtraHosts,
             placeholder: '192.168.1.10:3080\nnas.local',
@@ -612,6 +618,7 @@ window.__ModuleLoader__.load({
           ),
         ),
 
+        // Card 3 — the result: where it is reached and the stanza that gets it there.
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-label' }, '访问地址'),
           accessUrl
