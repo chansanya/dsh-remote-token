@@ -405,12 +405,17 @@ window.__ModuleLoader__.load({
         .drt-modes { display: flex; gap: 2px; border-bottom: 0.5px solid var(--dsw-alias-border-l1); }
         .drt-mode { cursor: pointer; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 13px; padding: 7px 14px; }
         .drt-mode[data-active='true'] { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-brand-primary); }
-        .drt-card { border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+        .drt-card { border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
         .drt-row { display: flex; flex-direction: column; gap: 3px; }
         .drt-label { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
         .drt-value { display: flex; align-items: flex-start; gap: 8px; }
         .drt-code { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
         .drt-block { margin: 0; width: 100%; white-space: pre; overflow-x: auto; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 8px 10px; font: 12px/18px var(--ds-font-family-code); box-sizing: border-box; }
+        /* A snippet reads as one unit with its copy button, so the button sits
+           closer to the code than to whatever follows it. */
+        .drt-block + .drt-actions { margin-top: -4px; }
+        .drt-actions + .drt-hint { margin-top: -2px; }
+        .drt-hint + .drt-label { margin-top: 4px; }
         .drt-disclosure { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; cursor: pointer; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; text-align: left; }
         .drt-disclosure:hover { color: var(--dsw-alias-label-primary); }
         .drt-disclosure-caret { display: inline-block; transition: transform 120ms ease; color: var(--dsw-alias-label-tertiary); }
