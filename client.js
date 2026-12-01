@@ -207,6 +207,9 @@ window.__ModuleLoader__.load({
       const [remotePortDraft, setRemotePortDraft] = useState('')
       const [vhostPortDraft, setVhostPortDraft] = useState('')
 
+      // The proxy configs are reference material: collapsed until asked for.
+      const [proxyOpen, setProxyOpen] = useState(false)
+      const [proxyTab, setProxyTab] = useState('caddy')
       const [keyDraft, setKeyDraft] = useState(() => snapshot?.lookupKey || '')
       const [keyBusy, setKeyBusy] = useState(false)
       const [keyMessage, setKeyMessage] = useState(undefined)
@@ -408,6 +411,10 @@ window.__ModuleLoader__.load({
         .drt-value { display: flex; align-items: flex-start; gap: 8px; }
         .drt-code { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
         .drt-block { margin: 0; width: 100%; white-space: pre; overflow-x: auto; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 8px 10px; font: 12px/18px var(--ds-font-family-code); box-sizing: border-box; }
+        .drt-disclosure { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; cursor: pointer; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; text-align: left; }
+        .drt-disclosure:hover { color: var(--dsw-alias-label-primary); }
+        .drt-disclosure-caret { display: inline-block; transition: transform 120ms ease; color: var(--dsw-alias-label-tertiary); }
+        .drt-disclosure-caret[data-open='true'] { transform: rotate(90deg); }
         .drt-field { display: flex; flex-direction: column; gap: 3px; }
         .drt-input { width: 100%; box-sizing: border-box; resize: none; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
         .drt-input:focus { outline: none; border-color: var(--dsw-alias-border-l3); }
@@ -622,6 +629,34 @@ window.__ModuleLoader__.load({
       const fenceHost = address.trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
         || 'dsh.example.com'
 
+      /** The three snippets offered behind the disclosure, built once so the
+       *  preview and the copy button can never disagree. */
+      const caddyConfig = `${fenceHost} {\n    reverse_proxy 127.0.0.1:3080\n}`
+      const nginxConfig = [
+        'server {',
+        '    listen 443 ssl;',
+        `    server_name ${fenceHost};`,
+        '',
+        '    location / {',
+        '        proxy_pass http://127.0.0.1:3080;',
+        '        proxy_set_header Host $host;',
+        '        proxy_http_version 1.1;',
+        '        proxy_set_header Upgrade $http_upgrade;',
+        '        proxy_set_header Connection "upgrade";',
+        '    }',
+        '}',
+      ].join('\n')
+      const dshArgs = [
+        'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
+        `  --public-url https://${fenceHost}/ \\`,
+        `  --trusted-host ${fenceHost}`,
+      ].join('\n')
+
+      const proxyTabs = [
+        { id: 'caddy', label: 'Caddy' },
+        { id: 'nginx', label: 'nginx' },
+      ]
+
       const fenceTab = [
         h('div', { className: 'drt-card' },
           // Show what is already in force before asking for more. The address
@@ -669,81 +704,54 @@ window.__ModuleLoader__.load({
           ),
         ),
 
+        // The proxy configs are reference material, not something every visitor
+        // needs: collapsed by default so the fence above stays the focus, and a
+        // single card with tabs rather than two blocks that must scroll past each
+        // other.
         h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, 'Caddyfile'),
-          h('pre', { className: 'drt-block' }, [
-            `${fenceHost} {`,
-            '    reverse_proxy 127.0.0.1:3080',
-            '}',
-          ].join('\n')),
-          h('div', { className: 'drt-actions' },
-            h(CopyButton, {
-              text: `${fenceHost} {\n    reverse_proxy 127.0.0.1:3080\n}`,
-            }),
+          h('button', {
+            type: 'button',
+            className: 'drt-disclosure',
+            'aria-expanded': String(proxyOpen),
+            onClick: () => setProxyOpen(previous => !previous),
+          },
+            h('span', { className: 'drt-disclosure-caret', 'data-open': String(proxyOpen) }, '▸'),
+            h('span', null, '反向代理配置'),
           ),
-          h('div', { className: 'drt-hint' },
-            'Caddy 自动申请证书并处理 HTTPS。代理会原样转发 Host，所以上面这个域名要进信任列表。',
-          ),
-        ),
-
-        h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, 'nginx'),
-          h('pre', { className: 'drt-block' }, [
-            'server {',
-            '    listen 443 ssl;',
-            `    server_name ${fenceHost};`,
-            '',
-            '    location / {',
-            '        proxy_pass http://127.0.0.1:3080;',
-            '        proxy_set_header Host $host;',
-            '        proxy_http_version 1.1;',
-            '        proxy_set_header Upgrade $http_upgrade;',
-            '        proxy_set_header Connection "upgrade";',
-            '    }',
-            '}',
-          ].join('\n')),
-          h('div', { className: 'drt-actions' },
-            h(CopyButton, {
-              text: [
-                'server {',
-                '    listen 443 ssl;',
-                `    server_name ${fenceHost};`,
-                '',
-                '    location / {',
-                '        proxy_pass http://127.0.0.1:3080;',
-                '        proxy_set_header Host $host;',
-                '        proxy_http_version 1.1;',
-                '        proxy_set_header Upgrade $http_upgrade;',
-                '        proxy_set_header Connection "upgrade";',
-                '    }',
-                '}',
-              ].join('\n'),
-            }),
-          ),
-          h('div', { className: 'drt-hint' },
-            'Upgrade 与 Connection 两行必需：会话走 WebSocket，缺了会在首次加载后断开。',
-          ),
-        ),
-
-        h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, 'DSH 启动参数'),
-          h('pre', { className: 'drt-block' }, [
-            'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
-            `  --public-url https://${fenceHost}/ \\`,
-            `  --trusted-host ${fenceHost}`,
-          ].join('\n')),
-          h('div', { className: 'drt-actions' },
-            h(CopyButton, {
-              text: [
-                'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
-                `  --public-url https://${fenceHost}/ \\`,
-                `  --trusted-host ${fenceHost}`,
-              ].join('\n'),
-            }),
-          ),
-          h('div', { className: 'drt-hint' },
-            '不需要 frp 时这样启动即可；代理和 DSH 之间走 loopback，不必绑 0.0.0.0。',
-          ),
+          proxyOpen
+            ? h('div', null,
+                h('div', { className: 'drt-tabs' },
+                  proxyTabs.map(t => h('button', {
+                    key: t.id,
+                    type: 'button',
+                    className: 'drt-tab',
+                    'data-active': String(proxyTab === t.id),
+                    onClick: () => setProxyTab(t.id),
+                  }, t.label)),
+                ),
+                proxyTab === 'caddy'
+                  ? h('div', null,
+                      h('pre', { className: 'drt-block' }, caddyConfig),
+                      h('div', { className: 'drt-actions' }, h(CopyButton, { text: caddyConfig })),
+                      h('div', { className: 'drt-hint' },
+                        'Caddy 自动申请证书并处理 HTTPS。代理会原样转发 Host，所以上面这个域名要进信任列表。',
+                      ),
+                    )
+                  : h('div', null,
+                      h('pre', { className: 'drt-block' }, nginxConfig),
+                      h('div', { className: 'drt-actions' }, h(CopyButton, { text: nginxConfig })),
+                      h('div', { className: 'drt-hint' },
+                        'Upgrade 与 Connection 两行必需：会话走 WebSocket，缺了会在首次加载后断开。',
+                      ),
+                    ),
+                h('div', { className: 'drt-label', style: { marginTop: '8px' } }, 'DSH 启动参数'),
+                h('pre', { className: 'drt-block' }, dshArgs),
+                h('div', { className: 'drt-actions' }, h(CopyButton, { text: dshArgs })),
+                h('div', { className: 'drt-hint' },
+                  '不需要 frp 时这样启动即可；代理和 DSH 之间走 loopback，不必绑 0.0.0.0。',
+                ),
+              )
+            : h('div', { className: 'drt-hint' }, '点击展开 Caddy / nginx 示例'),
         ),
       ]
 
