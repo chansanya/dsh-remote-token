@@ -285,6 +285,20 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * A copy-ready verification command.
+       *
+       * Built against the public address when one is set, so the operator can
+       * paste it anywhere; falls back to the loopback listener, which also
+       * works because the lookup route accepts any caller holding the key.
+       */
+      const keyCurl = (() => {
+        const base = (snapshot?.remoteUrl || snapshot?.localUrl || '')
+          .replace(/\/?\?.*$/u, '')
+        const origin = base !== '' ? base : 'http://127.0.0.1:3080'
+        return `curl -H "X-Remote-Key: ${keyDraft}" ${origin}/dsh-remote-token/token`
+      })()
+
       const generateKey = () => {
         const bytes = new Uint8Array(24)
         crypto.getRandomValues(bytes)
@@ -384,8 +398,12 @@ window.__ModuleLoader__.load({
             ? h('div', { className: keyMessage.kind === 'ok' ? 'drt-ok' : 'drt-err' }, keyMessage.text)
             : null,
           keyConfigured
-            ? h('div', { className: 'drt-hint' },
-                'GET /dsh-remote-token/token　请求头 X-Remote-Key: <密钥>',
+            ? h('div', { className: 'drt-field' },
+                h('div', { className: 'drt-label' }, '验证'),
+                h('div', { className: 'drt-value' },
+                  h('code', { className: 'drt-code' }, keyCurl),
+                  h(CopyButton, { text: keyCurl }),
+                ),
               )
             : h('div', { className: 'drt-hint' },
                 '设置后，机器重启也能从外部取回当前登录地址',
