@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const SNAPSHOT_KEY = '__DSH_REMOTE_ACCESS_LINK__'
     const SAVE_ROUTE = '/dsh-remote-token/save'
     const DATA_ROUTE = '/dsh-remote-token/data'
+    const REVEAL_ROUTE = '/dsh-remote-token/reveal'
 
     /** The index row, when this document was rendered after the plugin loaded. */
     function readSnapshot() {
@@ -151,6 +152,27 @@ window.__ModuleLoader__.load({
         { id: 'https', label: 'HTTPS', hint: 'TLS 在 frps 终结' },
       ]
 
+      /**
+       * Reveal the profile patch in the OS file manager.
+       *
+       * The shipped Settings page can open the file, but that needs a program
+       * registered for `.yml`; opening the folder with the file selected works
+       * without any association.
+       */
+      const revealConfig = async () => {
+        setMessage(undefined)
+        try {
+          const response = await fetch(REVEAL_ROUTE, { method: 'POST' })
+          const body = await response.json().catch(() => undefined)
+          if (!response.ok || body?.ok !== true) {
+            throw new Error(body?.message ?? `打开失败（HTTP ${response.status}）`)
+          }
+          setMessage({ kind: 'ok', text: '已在资源管理器中打开' })
+        } catch (error) {
+          setMessage({ kind: 'err', text: String(error?.message || error) })
+        }
+      }
+
       return h('div', { className: 'drt-page' },
         h('style', null, `
           .drt-page { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; max-width: 720px; }
@@ -212,6 +234,11 @@ window.__ModuleLoader__.load({
               disabled: busy,
               onClick: submit,
             }, busy ? '保存中…' : '保存'),
+            h('button', {
+              type: 'button',
+              className: 'drt-btn',
+              onClick: revealConfig,
+            }, '打开配置目录'),
             message
               ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
               : null,
