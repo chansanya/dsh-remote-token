@@ -335,6 +335,7 @@ function currentSettings(ctx) {
     trustedHosts: Array.isArray(connection.trustedHosts) ? connection.trustedHosts : [],
     frpKind,
     vhostPort: Number.isInteger(token.vhostPort) ? token.vhostPort : undefined,
+    remotePort: Number.isInteger(token.remotePort) ? token.remotePort : undefined,
   }
 }
 
@@ -525,13 +526,31 @@ export function apply(ctx, config) {
       throw new Error(`profile 里找不到 ${missing.join(' 和 ')} 条目，无法保存`)
     }
 
+    // A port is only usable if it parses to a legal TCP port; anything else
+    // would be concatenated into an invalid authority that the fence rejects at
+    // load time, taking the whole profile down with it.
+    const normalizePort = value => {
+      const port = typeof value === 'number' ? value : Number(value)
+      return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined
+    }
+    const remotePortInput = normalizePort(body?.remotePort)
+    const vhostPort = normalizePort(body?.vhostPort)
+
     // The fence compares against the request authority, so the host-with-port
-    // form is what matters; a port-less entry would widen trust to every port
-    // on that host.
-    const trustedHosts = [...new Set([
-      ...(address === undefined ? [] : [address.authority]),
-      ...typed,
-    ])]
+    // form is what matters. When the deployment carries both a TCP port and an
+    // frps vhost port, the same instance answers on either, so both authorities
+    // go into the list: switching the selected transport must not silently
+    // revoke access over the other one.
+    const derivedHosts = []
+    if (address !== undefined && address.hostname !== '') {
+      const hostname = address.hostname
+      if (remotePortInput !== undefined) derivedHosts.push(`${hostname}:${remotePortInput}`)
+      if (vhostPort !== undefined) derivedHosts.push(`${hostname}:${vhostPort}`)
+      // Always include the bare authority as a last resort, so a deployment with
+      // no ports configured still trusts the name it advertises.
+      if (derivedHosts.length === 0) derivedHosts.push(address.authority)
+    }
+    const trustedHosts = [...new Set([...derivedHosts, ...typed])]
 
     // Persist the scheme alongside the authority. Storing only `authority` would
     // drop an explicit `https://` and re-parse later as http, because a bare
@@ -540,19 +559,17 @@ export function apply(ctx, config) {
       ? ''
       : address.secure ? `https://${address.authority}` : address.authority
 
-    // The transport choice and the vhost port belong to the profile, not the
-    // page: they decide what the generated stanza looks like and what address a
-    // visitor types, so they must survive a reload.
+    // The transport choice and both ports belong to the profile, not the page:
+    // they decide what the generated stanza looks like and which authorities the
+    // fence holds, so they must survive a reload.
     const frpKind = body?.frpKind === 'http' ? 'http' : 'tcp'
-    const vhostPort = Number.isInteger(body?.vhostPort) && body.vhostPort > 0 && body.vhostPort <= 65535
-      ? body.vhostPort
-      : undefined
 
     await editor.edit(tokenEntry, current => ({
       ...current,
       publicAddress: storedAddress,
       frpKind,
-      ...(vhostPort === undefined ? { vhostPort: undefined } : { vhostPort }),
+      vhostPort,
+      remotePort: remotePortInput,
     }))
     await editor.edit(connectionEntry, current => ({ ...current, trustedHosts }))
     await remount()
@@ -562,6 +579,7 @@ export function apply(ctx, config) {
       trustedHosts,
       frpKind,
       vhostPort,
+      remotePort: remotePortInput,
       ...(loginLinks(ctx, storedAddress) ?? {}),
     }
   }
@@ -611,11 +629,13 @@ export function apply(ctx, config) {
         // anyway.
         const key = await readLookupKey(ctx)
         // One spec per transport so the page can preview each without asking
-        // the server again, and so the shapes stay visibly different.
+        // the server again, and so the shapes stay visibly different. The stored
+        // remote port wins over whatever the public address happens to carry:
+        // the address feeds the fence, the port is a separate decision.
         const specFor = kind => ({
           kind,
           domain: links.publicHostname,
-          remotePort: links.publicPort,
+          remotePort: settings.remotePort ?? links.publicPort,
           vhostPort: settings.vhostPort,
           localPort: links.localPort,
         })

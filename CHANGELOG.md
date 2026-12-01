@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+- **Both transport authorities are kept.** With a TCP port and an frps vhost
+  port configured, the same instance answers on either, so both go into the
+  fence. Previously saving while on one transport replaced the other's entry,
+  silently revoking access over it.
+- **Ports are validated before they reach the fence.** A value outside 1-65535
+  used to be concatenated into the authority, producing a profile the fence
+  refused to load — one bad keystroke away from a broken install.
+- The visitor URL sits with the fields that produce it on the frp tab, so it is
+  copied from where it is built instead of from a separate card.
 ## 1.2.1
 
 - The third tab is the trust fence, renamed to match what it holds, and it now

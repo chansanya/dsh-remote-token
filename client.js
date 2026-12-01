@@ -249,7 +249,9 @@ window.__ModuleLoader__.load({
           : previous)
         setFrpKind(snapshot.frpKind === 'http' ? 'http' : 'tcp')
         setRemotePortDraft(previous => previous === ''
-          ? (snapshot.publicPort === undefined ? '' : String(snapshot.publicPort))
+          ? (snapshot.remotePort === undefined
+              ? (snapshot.publicPort === undefined ? '' : String(snapshot.publicPort))
+              : String(snapshot.remotePort))
           : previous)
         setVhostPortDraft(previous => previous === ''
           ? (snapshot.vhostPort === undefined ? '' : String(snapshot.vhostPort))
@@ -279,13 +281,14 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setMessage(undefined)
         try {
-          // The server stores one authority: TCP appends the remote port, HTTP
-          // uses the bare domain (frps routes on the name, and the vhost port is
-          // not part of the Host a visitor sends).
+          // Send the pieces separately: the server builds the fence entries from
+          // the domain plus each port, so both transports stay reachable whichever
+          // one is currently selected.
           const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
           const remotePort = Number.parseInt(remotePortDraft, 10)
           const vhostPort = Number.parseInt(vhostPortDraft, 10)
-          const authority = frpKind === 'tcp' && Number.isInteger(remotePort)
+          const portOrUndefined = port => (Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined)
+          const authority = frpKind === 'tcp' && portOrUndefined(remotePort) !== undefined
             ? `${domain}:${remotePort}`
             : domain
 
@@ -296,13 +299,14 @@ window.__ModuleLoader__.load({
               publicAddress: authority,
               trustedHosts: extraHosts,
               frpKind,
-              vhostPort: frpKind === 'http' && Number.isInteger(vhostPort) ? vhostPort : undefined,
+              remotePort: portOrUndefined(remotePort),
+              vhostPort: portOrUndefined(vhostPort),
             }),
           })
           const body = await response.json()
           if (!body.ok) throw new Error(body.message || '保存失败')
           setAddress(String(body.publicAddress || '').replace(/:\d+$/u, ''))
-          if (body.publicPort !== undefined) setRemotePortDraft(String(body.publicPort))
+          if (body.remotePort !== undefined) setRemotePortDraft(String(body.remotePort))
           if (body.vhostPort !== undefined) setVhostPortDraft(String(body.vhostPort))
           // The authority is folded into the list server-side; show the result so
           // the page matches what was stored.
@@ -527,6 +531,23 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * The URL a visitor types, derived from the transport rather than stored:
+       * TCP carries its own remote port, HTTP shares frps' vhost port. Left
+       * undefined when the pieces needed for an accurate URL are missing, so the
+       * page says so instead of printing a guess.
+       */
+      const frpAccessUrl = (() => {
+        const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
+        if (domain === '') return undefined
+        if (frpKind === 'http') {
+          const port = Number.parseInt(vhostPortDraft, 10)
+          return Number.isInteger(port) && port > 0 ? `http://${domain}:${port}/` : undefined
+        }
+        const port = Number.parseInt(remotePortDraft, 10)
+        return Number.isInteger(port) && port > 0 ? `http://${domain}:${port}/` : undefined
+      })()
+
+      /**
        * The form feeds both the advertised URL and the trust fence; the extra
        * field adds the other ways the same instance is reached.
        */
@@ -577,6 +598,18 @@ window.__ModuleLoader__.load({
                 hint: 'frps 上为本服务占用的端口',
                 rows: 1,
               }),
+          // The visitor URL belongs with the fields that produce it, so it is
+          // copied from here rather than from a separate card that would repeat
+          // it without context.
+          h('div', { className: 'drt-field' },
+            h('div', { className: 'drt-label' }, '访问地址'),
+            frpAccessUrl
+              ? h('div', { className: 'drt-value' },
+                  h('code', { className: 'drt-code' }, frpAccessUrl),
+                  h(CopyButton, { text: frpAccessUrl }),
+                )
+              : h('div', { className: 'drt-hint' }, '填写域名和端口后生成'),
+          ),
         ),
 
         // Card 2 — the stanza that gets traffic through the tunnel. The visitor
