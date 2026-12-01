@@ -111,16 +111,6 @@ window.__ModuleLoader__.load({
       }, copied ? '已复制' : '复制')
     }
 
-    function Row({ label, value, copyable }) {
-      return h('div', { className: 'drt-row' },
-        h('div', { className: 'drt-label' }, label),
-        h('div', { className: 'drt-value' },
-          h('code', { className: 'drt-code' }, value || '—'),
-          copyable && value ? h(CopyButton, { text: value }) : null,
-        ),
-      )
-    }
-
     /**
      * Compact icon action for the masked-key row.
      *
@@ -200,8 +190,7 @@ window.__ModuleLoader__.load({
     }
 
     function RemoteAccessSection() {
-      const { snapshot, error: readError } = useSnapshot()
-      const remoteUrl = snapshot?.remoteUrl
+      const { snapshot } = useSnapshot()
       const frpc = snapshot?.frpc || {}
 
       const [mode, setMode] = useState('token')
@@ -447,17 +436,9 @@ window.__ModuleLoader__.load({
         { id: 'trusted', label: '信任主机' },
       ]
 
-      /** The login URL alone: the token is already part of it, so showing both
-       *  only duplicates the value and invites copying the wrong one. */
+      /** Just the key that guards the lookup route; the login URL lives on the
+       *  frp tab, beside the fields that produce it. */
       const tokenTab = [
-        snapshot
-          ? h('div', { className: 'drt-card' },
-              remoteUrl
-                ? h(Row, { label: '公网地址', value: remoteUrl, copyable: true })
-                : h('div', { className: 'drt-warn' }, '未设置公网地址，请到 FRP 接入 里填写'),
-            )
-          : h('div', { className: 'drt-empty' }, readError ? `读取失败：${readError}` : '读取中…'),
-
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-label' }, '远程取令牌密钥'),
           // Two shapes: a stored key reads as a masked value with icon actions,
