@@ -134,7 +134,7 @@ tap head=yes origin=http://127.0.0.1:3080 token=ok rowAt=61
 
 `token=MISSING` 表示 Host 读不到 launch token；完全没有 `tap` 行表示文档从未渲染过 —— 这是桌面端最常见的原因。
 
-每次渲染还会把当前链接同步到 `$DSH_HOME/dsh-remote-token.login-url.txt`。
+除此之外不写任何文件：链接只出现在设置页。
 
 ## 兼容性
 

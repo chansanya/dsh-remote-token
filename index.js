@@ -22,7 +22,7 @@
 
 export const name = 'dsh-remote-token'
 
-import { appendFile, writeFile } from 'node:fs/promises'
+import { appendFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -62,13 +62,9 @@ const KEY_ROUTE = '/dsh-remote-token/key'
 /** Credential record holding the lookup key. */
 const LOOKUP_RECORD = 'dsh-remote-token/lookup-key'
 
-/**
- * Where this plugin mirrors its state, cross-platform: under the DSH home so a
- * Windows, macOS, or Linux install resolves it without configuration.
- */
+/** Diagnostics file, only written when DSH_REMOTE_TOKEN_TRACE=1. */
 const DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
 const TRACE_FILE = join(DSH_HOME, 'dsh-remote-token.trace.log')
-const LOGIN_URL_FILE = join(DSH_HOME, 'dsh-remote-token.login-url.txt')
 
 /** Rows this page owns in the profile's user layer. */
 const TOKEN_ENTRY_ID = 'dsh-remote-token'
@@ -365,12 +361,6 @@ export function apply(ctx, config) {
         `tap head=${head === null ? 'none' : 'yes'} origin=${links?.origin ?? '-'} `
         + `token=${links?.token === undefined ? 'MISSING' : 'ok'} rowAt=${out.indexOf(SNAPSHOT_KEY)}`,
       )
-      // Mirror the link to disk as well: the Settings page is the primary
-      // surface, but a file lets a person (or a script) recover the link
-      // without a working browser session.
-      if (links?.token !== undefined) {
-        void writeFile(LOGIN_URL_FILE, `${links.remoteUrl ?? links.localUrl}\n`, 'utf8').catch(() => {})
-      }
       return out
     }), 'dsh-remote-token: index snapshot')
 

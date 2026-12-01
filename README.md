@@ -134,7 +134,7 @@ tap head=yes origin=http://127.0.0.1:3080 token=ok rowAt=61
 
 `token=MISSING` means the Host could not read the launch token; no `tap` line at all means no document was ever rendered — the usual cause in the desktop app.
 
-The current link is also mirrored to `$DSH_HOME/dsh-remote-token.login-url.txt` on each render.
+Nothing else is written to disk: the link lives on the Settings page.
 
 ## Compatibility
 
