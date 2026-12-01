@@ -88,6 +88,53 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Compact icon action for the masked-key row.
+     *
+     * Drawn as inline SVG so it inherits the host theme's currentColor and needs
+     * no icon font or image file.
+     */
+    function IconButton({ title, kind, onClick }) {
+      const [done, setDone] = useState(false)
+      useEffect(() => {
+        if (!done) return undefined
+        const timer = setTimeout(() => setDone(false), 1400)
+        return () => clearTimeout(timer)
+      }, [done])
+
+      const paths = {
+        copy: [
+          'M9 9V5.5A1.5 1.5 0 0 0 7.5 4H4.5A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15H7',
+          'M7.5 8h8A1.5 1.5 0 0 1 17 9.5v8A1.5 1.5 0 0 1 15.5 19h-8A1.5 1.5 0 0 1 6 17.5v-8A1.5 1.5 0 0 1 7.5 8Z',
+        ],
+        edit: [
+          'M4 16.5V19h2.5L16 9.5 13.5 7 4 16.5Z',
+          'M12.5 8 15 5.5a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2L15 10.5',
+        ],
+        delete: [
+          'M5 7h14',
+          'M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7',
+          'M6.5 7l.8 10.2A1.5 1.5 0 0 0 8.8 18.6h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7',
+        ],
+      }[kind] || []
+      const pathsDone = ['M4 11l4 4L17 6']
+
+      return h('button', {
+        type: 'button',
+        className: 'drt-icon-btn',
+        title,
+        'aria-label': title,
+        onClick: event => {
+          onClick(event)
+          if (kind === 'copy') setDone(true)
+        },
+      }, h('svg', {
+        width: 14, height: 14, viewBox: '0 0 22 22', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.6,
+        strokeLinecap: 'round', strokeLinejoin: 'round',
+      }, (done ? pathsDone : paths).map((d, i) => h('path', { key: i, d }))))
+    }
+
     /** Textarea holding one authority per line, or the single host. */
     function Field({ label, hint, value, onChange, placeholder, rows }) {
       return h('label', { className: 'drt-field' },
@@ -104,6 +151,21 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Mask the middle of a secret, keeping enough to recognise it.
+     *
+     * A key that is fully hidden cannot be told apart from a different one, and
+     * a key shown in full is readable over someone's shoulder; showing the head
+     * and tail keeps both problems away while the copy button supplies the
+     * exact value when it is actually needed.
+     */
+    function maskSecret(value) {
+      const text = String(value ?? '')
+      if (text === '') return ''
+      if (text.length <= 12) return text.slice(0, 2) + '••••'
+      return text.slice(0, 6) + '••••••••••••' + text.slice(-4)
+    }
+
     function RemoteAccessSection() {
       const { snapshot, error: readError } = useSnapshot()
       const remoteUrl = snapshot?.remoteUrl
@@ -115,13 +177,22 @@ window.__ModuleLoader__.load({
       const [message, setMessage] = useState(undefined)
       const [transport, setTransport] = useState('http')
 
-      const [keyDraft, setKeyDraft] = useState('')
+      const [keyDraft, setKeyDraft] = useState(() => snapshot?.lookupKey || '')
       const [keyBusy, setKeyBusy] = useState(false)
       const [keyMessage, setKeyMessage] = useState(undefined)
+      // Editing a stored key swaps the masked row for the form; a stored key is
+      // never replaced by an accidental save.
+      const [keyEditing, setKeyEditing] = useState(false)
       // null means "no change yet this session"; otherwise it overrides the read
       // value so the UI flips immediately after a save or delete.
       const [keyOverride, setKeyOverride] = useState(null)
       const keyConfigured = keyOverride ?? (snapshot?.lookupKeyConfigured === true)
+
+      /** Copy without the button's own state; the icon shows the tick instead. */
+      const copySilent = (text) => {
+        if (!text) return
+        navigator.clipboard?.writeText(text).catch(() => {})
+      }
 
       // The read is a request, so the values land after the first paint. Seed the
       // field once, and only while it is still empty, so a value the user has
@@ -181,6 +252,7 @@ window.__ModuleLoader__.load({
           setKeyOverride(body.configured === true)
           // The field already holds the trimmed value the server accepted.
           setKeyDraft(keyDraft.trim())
+          setKeyEditing(false)
           setKeyMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
           setKeyMessage({ kind: 'err', text: String(error?.message || error) })
@@ -204,6 +276,7 @@ window.__ModuleLoader__.load({
           }
           setKeyOverride(false)
           setKeyDraft('')
+          setKeyEditing(false)
           setKeyMessage({ kind: 'ok', text: '已删除，远程取令牌接口已关闭' })
         } catch (error) {
           setKeyMessage({ kind: 'err', text: String(error?.message || error) })
@@ -248,6 +321,11 @@ window.__ModuleLoader__.load({
         .drt-ok { color: var(--dsw-alias-state-success-primary); font-size: 12px; }
         .drt-err { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
         .drt-empty { color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
+        .drt-secret { display: flex; align-items: center; gap: 6px; background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; }
+        .drt-secret-value { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--dsw-alias-label-secondary); font: 12px/18px var(--ds-font-family-code); letter-spacing: 0.04em; }
+        .drt-icon-btn { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; cursor: pointer; border: 0.5px solid transparent; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-tertiary); }
+        .drt-icon-btn:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l1); }
+        .drt-icon-btn:focus-visible { outline: 1px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
       `
 
       const modes = [
@@ -268,34 +346,43 @@ window.__ModuleLoader__.load({
 
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-label' }, '远程取令牌密钥'),
-          h(Field, {
-            value: keyDraft,
-            onChange: setKeyDraft,
-            placeholder: '点「随机生成」或手动输入',
-          }),
-          h('div', { className: 'drt-actions' },
-            h('button', { type: 'button', className: 'drt-btn', onClick: generateKey }, '随机生成'),
-            h(CopyButton, { text: keyDraft }),
-            // Saving is always available: with the stored key shown the field is
-            // never blank, so a plain "save" cannot wipe a working credential.
-            h('button', {
-              type: 'button',
-              className: 'drt-btn',
-              disabled: keyBusy || keyDraft.trim() === '',
-              onClick: saveKey,
-            }, keyBusy ? '保存中…' : (keyConfigured ? '保存修改' : '保存')),
-            keyConfigured
-              ? h('button', {
-                  type: 'button',
-                  className: 'drt-btn',
-                  disabled: keyBusy,
-                  onClick: deleteKey,
-                }, '删除')
-              : null,
-            keyMessage
-              ? h('span', { className: keyMessage.kind === 'ok' ? 'drt-ok' : 'drt-err' }, keyMessage.text)
-              : null,
-          ),
+          // Two shapes: a stored key reads as a masked value with icon actions,
+          // an absent one reads as a form. Editing a stored key means going
+          // through 更换, which avoids an accidental overwrite from a stray save.
+          keyConfigured && !keyEditing
+            ? h('div', { className: 'drt-secret' },
+                h('code', { className: 'drt-secret-value' }, maskSecret(keyDraft)),
+                h(IconButton, { title: '复制', kind: 'copy', onClick: () => copySilent(keyDraft) }),
+                h(IconButton, { title: '更换', kind: 'edit', onClick: () => setKeyEditing(true) }),
+                h(IconButton, { title: '删除', kind: 'delete', onClick: deleteKey }),
+              )
+            : h('div', null,
+                h(Field, {
+                  value: keyDraft,
+                  onChange: setKeyDraft,
+                  placeholder: '点「随机生成」或手动输入',
+                }),
+                h('div', { className: 'drt-actions' },
+                  h('button', { type: 'button', className: 'drt-btn', onClick: generateKey }, '随机生成'),
+                  h(CopyButton, { text: keyDraft }),
+                  h('button', {
+                    type: 'button',
+                    className: 'drt-btn',
+                    disabled: keyBusy || keyDraft.trim() === '',
+                    onClick: saveKey,
+                  }, keyBusy ? '保存中…' : '保存'),
+                  keyEditing
+                    ? h('button', {
+                        type: 'button',
+                        className: 'drt-btn',
+                        onClick: () => { setKeyEditing(false); setKeyDraft(snapshot?.lookupKey || '') },
+                      }, '取消')
+                    : null,
+                ),
+              ),
+          keyMessage
+            ? h('div', { className: keyMessage.kind === 'ok' ? 'drt-ok' : 'drt-err' }, keyMessage.text)
+            : null,
           keyConfigured
             ? h('div', { className: 'drt-hint' },
                 'GET /dsh-remote-token/token　请求头 X-Remote-Key: <密钥>',
