@@ -320,15 +320,24 @@ export function apply(ctx, config) {
     editor.entries().find(entry => entry.options.id === id)
 
   /** The profile's own entries, remounted from their file so the new config applies now. */
+  /**
+   * Remount the two rows so their new config takes effect.
+   *
+   * `loader.update(id)` takes the entry id as a string and resolves it itself;
+   * passing the entry object makes `resolve` call `.split()` on a non-string
+   * and throw `id.split is not a function`. Rows reached through a group are
+   * addressed by their `include:`-prefixed id.
+   */
   const remount = async () => {
     const loader = ctx.loader
-    if (loader?.update === undefined) throw new Error('当前 profile 没有 Loader，无法应用配置')
-    const rows = [...loader.entries()]
-    for (const id of [TOKEN_ENTRY_ID, CONNECTION_ENTRY_ID]) {
-      // Remounting takes a Loader entry, which is the opposite of the editor's
-      // row shape; match on the patch id, with or without the include prefix.
-      const entry = rows.find(row => row.options?.id === id || row.id === id || row.id === `include:${id}`)
-      if (entry !== undefined) await loader.update(entry)
+    if (typeof loader?.update !== 'function' || typeof loader?.entries !== 'function') {
+      throw new Error('当前 profile 没有 Loader，无法应用配置')
+    }
+    const ids = [...loader.entries()].map(entry => entry.id)
+    for (const rowId of [TOKEN_ENTRY_ID, CONNECTION_ENTRY_ID]) {
+      const id = ids.find(candidate => candidate === rowId)
+        ?? ids.find(candidate => candidate === `include:${rowId}`)
+      if (id !== undefined) await loader.update(id)
     }
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-remote-token",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "type": "module",
   "description": "Show the current DeepSeek Harness Web login link in Settings, and set the public host / trusted hosts for a reverse-proxied deployment.",
   "repository": {
