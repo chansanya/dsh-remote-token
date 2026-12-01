@@ -41,10 +41,22 @@ The same page edits two profile values and writes them through DSH's config edit
 
 | Field | Meaning |
 |---|---|
-| **Public host** | The hostname your reverse proxy serves, e.g. `dsh.example.com`. Host only — no scheme, no path. |
-| **Trusted hosts** | Authorities the `/api` fence accepts, one per line. Must include your public host, or the page loads but every API call returns 403. |
+| **Public address** | What a browser types, e.g. `dsh.example.com:7000` or `https://dsh.example.com`. Host plus optional port; a scheme prefix is accepted and decides the printed URL. |
+| **Trusted hosts** | Authorities the `/api` fence accepts, one per line. The public address is added automatically on save — without it the page loads but every API call returns 403. |
 
 Saving remounts the `dsh-remote-token` and `connection` rows, so the change applies without restarting the process.
+
+### Generated frpc config
+
+The page emits an frpc `[[proxies]]` block for the selected transport, with the loopback port DSH actually bound filled in:
+
+| Tab | frpc type | Notes |
+|---|---|---|
+| **TCP** | `tcp` + `remotePort` | frps publishes one port; the visitor's URL carries it. Terminate TLS in front. |
+| **HTTP** | `http` + `customDomains` | frps routes by domain on `vhost_http_port`; several services can share port 80. The frps-to-local hop is plaintext. |
+| **HTTPS** | `https` + `customDomains` | frps routes on `vhost_https_port` and terminates TLS; configure the certificate on frps. |
+
+Every variant points at `127.0.0.1` because DSH refuses a wildcard bind. `localPort` is read from the live listener, so re-copy the block after DSH restarts on a different port.
 
 ## How the token reaches the page
 
@@ -97,12 +109,14 @@ Optional, in the bundle's `cordis.patch.yml`:
     - id: dsh-remote-token
       name: 'dsh-remote-token'
       config:
-        publicHost: dsh.example.com
+        publicAddress: dsh.example.com:7000
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `publicHost` | `''` | Initial public host; the settings page edits it afterwards. |
+| `publicAddress` | `''` | Initial public address (host plus optional port); the settings page edits it afterwards. |
+
+Installs from before 1.1 stored this key as `publicHost`; the reader accepts both, and saving rewrites it as `publicAddress`.
 
 ## Diagnostics
 

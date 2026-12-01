@@ -74,8 +74,13 @@ function localOrigin(ctx) {
   return typeof origin === 'string' ? origin : ''
 }
 
-/** Tokenized URL for the configured public host, or the local one when none is set. */
-function loginLinks(ctx, publicHost) {
+/**
+ * Tokenized URLs plus the facts a frp client config needs.
+ *
+ * @param publicAddress - the address a browser would use, as typed in Settings.
+ * @returns login links and the local listener port `remote_port` would forward to.
+ */
+function loginLinks(ctx, publicAddress) {
   const connection = ctx.get('connection')
   if (typeof connection?.authenticatedUrl !== 'function') return undefined
   const origin = localOrigin(ctx)
@@ -83,12 +88,24 @@ function loginLinks(ctx, publicHost) {
 
   const tokenized = new URL(connection.authenticatedUrl(`${origin}/`))
   const token = tokenized.searchParams.get('token')
-  const host = String(publicHost ?? '').trim()
+  const localPort = Number(tokenized.port || (tokenized.protocol === 'https:' ? 443 : 80))
+
+  const text = String(publicAddress ?? '').trim()
+  if (text === '') {
+    return { token, localUrl: tokenized.href, origin, localPort }
+  }
+
+  const address = parsePublicAddress(text)
   return {
     token,
     localUrl: tokenized.href,
-    remoteUrl: host === '' ? undefined : `https://${host}/?token=${token}`,
+    remoteUrl: `${address.secure ? 'https' : 'http'}://${address.authority}/?token=${token}`,
     origin,
+    localPort,
+    publicAddress: address.authority,
+    publicHostname: address.hostname,
+    publicPort: address.port,
+    secure: address.secure,
   }
 }
 
@@ -100,14 +117,61 @@ function scriptJson(value) {
     .replace(/\u2029/gu, '\\u2029')
 }
 
+/**
+ * Parse a public address the user types: `host`, `host:port`, or a full
+ * `scheme://host[:port][/path]`.
+ *
+ * The Settings page asks for the address a browser would use, so every form is
+ * accepted and reduced to the three facts this plugin needs: the authority the
+ * trust fence compares against, the scheme that decides the printed URL, and
+ * the port a frp `remote_port` would occupy.
+ *
+ * @returns {{ authority: string, hostname: string, port?: number, secure: boolean }}
+ * @throws when the text is not a usable address.
+ */
+function parsePublicAddress(value) {
+  const raw = String(value ?? '').trim().replace(/\/+$/u, '')
+  if (raw === '') throw new Error('请输入公网地址，例如 dsh.example.com:7000')
+
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(raw) ? raw : `https://${raw}`
+  let parsed
+  try {
+    parsed = new URL(withScheme)
+  } catch {
+    throw new Error(`公网地址无法解析：${raw}`)
+  }
+  if (parsed.pathname !== '/' && parsed.pathname !== '') {
+    throw new Error(`公网地址不要带路径：${raw}（只写 主机[:端口]）`)
+  }
+  if (parsed.search !== '' || parsed.hash !== '') {
+    throw new Error(`公网地址不要带查询串：${raw}`)
+  }
+  if (parsed.hostname === '') throw new Error(`公网地址缺少主机名：${raw}`)
+
+  const authority = parsed.host.toLowerCase()
+  // The fence rejects anything WHATWG would rewrite, so the canonical form is
+  // the only safe thing to store.
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/iu.test(authority)) {
+    throw new Error(`公网地址格式不对：${raw}（只写 主机[:端口]，不要带路径或协议名之外的修饰）`)
+  }
+
+  const port = parsed.port === '' ? undefined : Number(parsed.port)
+  return {
+    authority,
+    hostname: parsed.hostname,
+    port,
+    secure: parsed.protocol === 'https:',
+  }
+}
+
 /** A host as `host` or `host:port`: no scheme, path, or slash, which the trust fence refuses. */
 function normalizeAuthority(value) {
   const text = String(value ?? '').trim().replace(/^https?:\/\//iu, '').replace(/\/.*$/u, '')
-  if (text === '') throw new Error('请输入域名，例如 dsh.example.com')
+  if (text === '') throw new Error('请输入域名或主机，例如 dsh.example.com')
   if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/iu.test(text)) {
-    throw new Error(`域名格式不对：${text}（只写主机名，不要带 https:// 和路径）`)
+    throw new Error(`格式不对：${text}（只写主机名或 主机:端口，不要带 https:// 和路径）`)
   }
-  return text
+  return text.toLowerCase()
 }
 
 /** One accepted value: a comma, space, or newline separated list of authorities. */
@@ -124,14 +188,80 @@ function normalizeAuthorities(values) {
 function currentSettings(ctx) {
   const entries = [...(ctx.loader?.entries?.() ?? [])]
   const byId = id => entries.find(entry => entry.id === id)?.options?.config ?? {}
+  const token = byId(TOKEN_ENTRY_ID)
   return {
-    publicHost: String(byId(TOKEN_ENTRY_ID)?.publicHost ?? '').trim(),
+    // Older installs stored the field as `publicHost`; read both so a saved
+    // address still shows up after an upgrade.
+    publicAddress: String(token.publicAddress ?? token.publicHost ?? '').trim(),
     trustedHosts: Array.isArray(byId(CONNECTION_ENTRY_ID)?.trustedHosts) ? byId(CONNECTION_ENTRY_ID).trustedHosts : [],
   }
 }
 
+/**
+ * Build an frpc `[[proxies]]` stanza for one transport.
+ *
+ * Every variant forwards to the loopback listener DSH actually bound, because
+ * the Host refuses a wildcard bind. The differences are only in how frps
+ * presents the service back to the world:
+ *
+ *  - `tcp`  publishes one remote port; the visitor's URL carries that port.
+ *  - `http` shares `vhost_http_port` and routes by `customDomains`.
+ *  - `https` shares `vhost_https_port`; TLS terminates at frps.
+ *
+ * @param kind - the transport the user selected.
+ * @param links - output of {@link loginLinks}, carrying the public facts.
+ * @returns the stanza text, or a comment explaining what is still missing.
+ */
+function frpcProxy(kind, links) {
+  if (links === undefined || links.localPort === undefined) {
+    return '# 尚未取到本地监听端口，无法生成配置'
+  }
+  if (links.publicHostname === undefined) {
+    return '# 请先在上面填写公网地址，例如 dsh.example.com:7000'
+  }
+
+  const name = 'dsh-web'
+  const localIp = '127.0.0.1'
+  const port = links.publicPort
+
+  if (kind === 'http') {
+    return [
+      '[[proxies]]',
+      `name = "${name}-http"`,
+      'type = "http"',
+      `localIP = "${localIp}"`,
+      `localPort = ${links.localPort}`,
+      `customDomains = ["${links.publicHostname}"]`,
+    ].join('\n')
+  }
+
+  if (kind === 'https') {
+    return [
+      '[[proxies]]',
+      `name = "${name}-https"`,
+      'type = "https"',
+      `localIP = "${localIp}"`,
+      `localPort = ${links.localPort}`,
+      `customDomains = ["${links.publicHostname}"]`,
+    ].join('\n')
+  }
+
+  if (port === undefined) {
+    return '# TCP 模式需要端口，请把公网地址写成 主机:端口，例如 dsh.example.com:7000'
+  }
+
+  return [
+    '[[proxies]]',
+    `name = "${name}"`,
+    'type = "tcp"',
+    `localIP = "${localIp}"`,
+    `localPort = ${links.localPort}`,
+    `remotePort = ${port}`,
+  ].join('\n')
+}
+
 export function apply(ctx, config) {
-  const publicHost = String(config?.publicHost ?? '').trim()
+  const publicAddress = String(config?.publicAddress ?? config?.publicHost ?? '').trim()
 
   ctx.inject(['webServer'], (webCtx) => {
     // Recompute per index render so a page opened after a restart sees the
@@ -143,8 +273,15 @@ export function apply(ctx, config) {
     // module that reads this value. Inserting straight after `<head>` puts the
     // row ahead of every script, including the client module loader.
     webCtx.effect(() => webCtx.webServer.tapIndex((html) => {
-      const links = loginLinks(ctx, publicHost)
-      const payload = { publicHost, ...(links ?? {}), ...currentSettings(ctx) }
+      let links
+      try {
+        links = loginLinks(ctx, publicAddress)
+      } catch {
+        // A malformed address must not break the page; the Settings route
+        // reports the reason when the user opens it.
+        links = loginLinks(ctx, '')
+      }
+      const payload = { publicAddress, ...(links ?? {}), ...currentSettings(ctx) }
       const row = `<script>globalThis[${scriptJson(SNAPSHOT_KEY)}]=${scriptJson(payload)}</script>`
       const head = html.match(/<head[^>]*>/iu)
       const out = head
@@ -163,9 +300,9 @@ export function apply(ctx, config) {
       return out
     }), 'dsh-remote-token: index snapshot')
 
-    void trace(`activated. origin=${localOrigin(ctx) || 'none'} publicHost=${publicHost || 'empty'}`)
+    void trace(`activated. origin=${localOrigin(ctx) || 'none'} publicAddress=${publicAddress || 'empty'}`)
     ctx.logger?.info?.(
-      `dsh-remote-token: publishing login link (publicHost=${publicHost || 'local only'})`,
+      `dsh-remote-token: publishing login link (publicAddress=${publicAddress || 'local only'})`,
     )
   })
 
@@ -179,10 +316,17 @@ export function apply(ctx, config) {
     }
   }
 
-  /** Both rows in one serialized profile write; a refusal leaves the file untouched. */
+  /**
+   * Both rows in one serialized profile write.
+   *
+   * The public address is added to `trustedHosts` automatically: without it the
+   * page loads but every `/api` call returns 403, and asking the user to type
+   * the same value twice is a trap. Extra authorities they typed are kept.
+   */
   const save = async (body) => {
-    const publicHostNext = String(body?.publicHost ?? '').trim() === '' ? '' : normalizeAuthority(body.publicHost)
-    const trustedHosts = normalizeAuthorities(body?.trustedHosts)
+    const addressText = String(body?.publicAddress ?? '').trim()
+    const address = addressText === '' ? undefined : parsePublicAddress(addressText)
+    const typed = normalizeAuthorities(body?.trustedHosts)
 
     const loader = ctx.loader
     const editor = ctx.get('configEditor')
@@ -194,11 +338,26 @@ export function apply(ctx, config) {
       throw new Error('profile 里找不到 dsh-remote-token 或 connection 条目，无法保存')
     }
 
-    await editor.edit(tokenEntry, current => ({ ...current, publicHost: publicHostNext }))
+    // The fence compares against the request authority, so the host-with-port
+    // form is what matters; a port-less entry would widen trust to every port
+    // on that host.
+    const trustedHosts = [...new Set([
+      ...(address === undefined ? [] : [address.authority]),
+      ...typed,
+    ])]
+
+    await editor.edit(tokenEntry, current => ({
+      ...current,
+      publicAddress: address === undefined ? '' : address.authority,
+    }))
     await editor.edit(connectionEntry, current => ({ ...current, trustedHosts }))
     await remount()
-    void trace(`saved publicHost=${publicHostNext || 'empty'} trustedHosts=${trustedHosts.join(',') || 'none'}`)
-    return { publicHost: publicHostNext, trustedHosts, ...(loginLinks(ctx, publicHostNext) ?? {}) }
+    void trace(`saved publicAddress=${address?.authority ?? 'empty'} trustedHosts=${trustedHosts.join(',') || 'none'}`)
+    return {
+      publicAddress: address?.authority ?? '',
+      trustedHosts,
+      ...(loginLinks(ctx, address?.authority ?? '') ?? {}),
+    }
   }
 
   ctx.inject(['webServer'], (webCtx) => {
@@ -233,8 +392,22 @@ export function apply(ctx, config) {
         return
       }
       try {
-        const links = loginLinks(ctx, publicHost)
-        replyJson(res, 200, { ok: true, publicHost, ...(links ?? {}), ...currentSettings(ctx) })
+        const settings = currentSettings(ctx)
+        let links = loginLinks(ctx, settings.publicAddress)
+        if (links === undefined) {
+          // No listener bound yet; still answer so the page can explain why.
+          throw new Error('Web 端口尚未绑定')
+        }
+        replyJson(res, 200, {
+          ok: true,
+          ...settings,
+          ...links,
+          frpc: {
+            tcp: frpcProxy('tcp', links),
+            http: frpcProxy('http', links),
+            https: frpcProxy('https', links),
+          },
+        })
       } catch (error) {
         void trace(`data failed: ${error?.message ?? String(error)}`)
         replyJson(res, 500, { ok: false, message: String(error?.message ?? error) })

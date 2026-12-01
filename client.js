@@ -106,25 +106,23 @@ window.__ModuleLoader__.load({
       const { snapshot, error: readError } = useSnapshot()
       const token = snapshot?.token
       const localUrl = snapshot?.localUrl
-      const [saved, setSaved] = useState(undefined)
-      const [host, setHost] = useState(snapshot?.publicHost || '')
-      const [trusted, setTrusted] = useState((snapshot?.trustedHosts || []).join('\n'))
+      const remoteUrl = snapshot?.remoteUrl
+      const frpc = snapshot?.frpc || {}
+
+      const [address, setAddress] = useState('')
+      const [trusted, setTrusted] = useState('')
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState(undefined)
+      const [tab, setTab] = useState('tcp')
 
-      // The values arrive after the first paint (the read is a request), so seed
-      // the fields once they land. A later edit by the user is never overwritten
-      // because this only runs while both fields are still empty.
+      // The read is a request, so the values land after the first paint. Seed the
+      // fields once, and only while they are still empty, so a value the user has
+      // already typed is never overwritten.
       useEffect(() => {
         if (snapshot === undefined) return
-        setHost(previous => previous === '' ? (snapshot.publicHost || '') : previous)
+        setAddress(previous => previous === '' ? (snapshot.publicAddress || '') : previous)
         setTrusted(previous => previous === '' ? (snapshot.trustedHosts || []).join('\n') : previous)
       }, [snapshot])
-
-      const effectiveHost = saved ? saved.publicHost : (snapshot?.publicHost || '')
-      const remoteUrl = saved
-        ? saved.remoteUrl
-        : (snapshot?.remoteUrl || (effectiveHost && token ? 'https://' + effectiveHost + '/?token=' + token : undefined))
 
       const submit = async () => {
         setBusy(true)
@@ -133,14 +131,13 @@ window.__ModuleLoader__.load({
           const response = await fetch(SAVE_ROUTE, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ publicHost: host.trim(), trustedHosts: trusted }),
+            body: JSON.stringify({ publicAddress: address.trim(), trustedHosts: trusted }),
           })
           const body = await response.json()
           if (!body.ok) throw new Error(body.message || '保存失败')
-          setSaved(body)
-          setHost(body.publicHost || '')
+          setAddress(body.publicAddress || '')
           setTrusted((body.trustedHosts || []).join('\n'))
-          setMessage({ kind: 'ok', text: '已保存，连接已按新配置重新加载。' })
+          setMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
           setMessage({ kind: 'err', text: String(error?.message || error) })
         } finally {
@@ -148,81 +145,98 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const fillFromHost = () => {
-        const value = host.trim().replace(/^https?:\/\//iu, '').replace(/\/.*$/u, '')
-        if (value === '') return
-        const lines = trusted.split('\n').map(line => line.trim()).filter(Boolean)
-        if (!lines.includes(value)) setTrusted([value, ...lines].join('\n'))
-      }
+      const tabs = [
+        { id: 'tcp', label: 'TCP', hint: '访问地址带端口，TLS 自行处理' },
+        { id: 'http', label: 'HTTP', hint: '按域名路由，frps 到本机为明文' },
+        { id: 'https', label: 'HTTPS', hint: 'TLS 在 frps 终结' },
+      ]
 
       return h('div', { className: 'drt-page' },
         h('style', null, `
-          .drt-page { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; max-width: 760px; }
-          .drt-intro { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
-          .drt-card { border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-          .drt-row { display: flex; flex-direction: column; gap: 4px; }
+          .drt-page { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; max-width: 720px; }
+          .drt-card { border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+          .drt-row { display: flex; flex-direction: column; gap: 3px; }
           .drt-label { color: var(--dsw-alias-label-tertiary); font-size: 11px; }
           .drt-value { display: flex; align-items: flex-start; gap: 8px; }
-          .drt-code { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 6px 8px; font: 12px/18px var(--ds-font-family-code); }
-          .drt-field { display: flex; flex-direction: column; gap: 4px; }
-          .drt-input { width: 100%; box-sizing: border-box; resize: vertical; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 6px 8px; font: 12px/18px var(--ds-font-family-code); }
+          .drt-code { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
+          .drt-block { margin: 0; white-space: pre; overflow-x: auto; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 8px 10px; font: 12px/18px var(--ds-font-family-code); }
+          .drt-field { display: flex; flex-direction: column; gap: 3px; }
+          .drt-input { width: 100%; box-sizing: border-box; resize: vertical; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
           .drt-input:focus { outline: none; border-color: var(--dsw-alias-border-l3); }
           .drt-hint { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
-          .drt-actions { display: flex; align-items: center; gap: 8px; }
-          .drt-btn { flex: none; cursor: pointer; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 12px; padding: 5px 10px; }
+          .drt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+          .drt-btn { flex: none; cursor: pointer; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font-size: 12px; padding: 4px 10px; }
           .drt-btn:hover { background: var(--dsw-alias-bg-layer-2); }
-          .drt-btn:disabled { opacity: 0.4; cursor: default; }
-          .drt-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: #fff; padding: 6px 14px; }
+          .drt-btn:disabled { opacity: 0.45; cursor: default; }
+          .drt-tabs { display: flex; gap: 2px; border-bottom: 0.5px solid var(--dsw-alias-border-l1); }
+          .drt-tab { cursor: pointer; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 12px; padding: 5px 10px; }
+          .drt-tab[data-active='true'] { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-brand-primary); }
           .drt-warn { color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 18px; }
           .drt-ok { color: var(--dsw-alias-state-success-primary); font-size: 12px; }
-          .drt-err { color: var(--dsw-alias-state-error-primary); font-size: 12px; word-break: break-all; }
-          .drt-empty { color: var(--dsw-alias-state-warn-primary); font-size: 13px; }
+          .drt-err { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+          .drt-empty { color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
+          .drt-title { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
         `),
-        h('p', { className: 'drt-intro' },
-          '登录令牌每次启动 DSH 时重新生成，仅对本次运行有效。把下面的地址在你自己的浏览器里打开一次，'
-          + '服务端会签发 30 天有效的会话 cookie，之后即可正常访问。',
-        ),
+
         snapshot
           ? h('div', { className: 'drt-card' },
-              h(Row, { label: '本机登录地址', value: localUrl, copyable: true }),
+              h(Row, { label: '本机', value: localUrl, copyable: true }),
               remoteUrl
-                ? h(Row, { label: '远程登录地址（' + effectiveHost + '）', value: remoteUrl, copyable: true })
-                : h('div', { className: 'drt-warn' },
-                    '尚未配置公网域名。在下面填好域名并保存，这里就会出现远程地址。'),
+                ? h(Row, { label: '公网', value: remoteUrl, copyable: true })
+                : h('div', { className: 'drt-warn' }, '未设置公网地址'),
               h(Row, { label: '令牌', value: token, copyable: true }),
             )
           : h('div', { className: 'drt-empty' },
-              readError
-                ? `读取登录信息失败：${readError}`
-                : '正在读取登录信息……如果一直停在这里，请关闭并重新打开设置页。',
+              readError ? `读取失败：${readError}` : '读取中…',
             ),
+
         h('div', { className: 'drt-card' },
           h(Field, {
-            label: '公网域名',
-            value: host,
-            onChange: setHost,
-            placeholder: 'dsh.example.com',
-            hint: '反向代理对外使用的域名，只写主机名；留空则只有本机地址。',
+            label: '公网地址',
+            value: address,
+            onChange: setAddress,
+            placeholder: 'dsh.example.com:7000',
           }),
           h(Field, {
-            label: '信任的主机（trustedHosts）',
+            label: '信任主机 trustedHosts',
             value: trusted,
-            rows: 3,
             onChange: setTrusted,
-            placeholder: 'dsh.example.com',
-            hint: '每行一个，可写 主机 或 主机:端口，不要带协议和路径。经代理访问时必须包含上面的域名，否则接口返回 403。',
+            placeholder: 'dsh.example.com:7000',
+            rows: 2,
+            hint: '每行一个，须包含公网地址，否则接口 403',
           }),
           h('div', { className: 'drt-actions' },
-            h('button', { type: 'button', className: 'drt-btn drt-primary', disabled: busy, onClick: submit },
-              busy ? '保存中…' : '保存'),
-            h('button', { type: 'button', className: 'drt-btn', disabled: busy, onClick: fillFromHost }, '把域名加进信任列表'),
-            message ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text) : null,
+            h('button', {
+              type: 'button',
+              className: 'drt-btn',
+              disabled: busy,
+              onClick: submit,
+            }, busy ? '保存中…' : '保存'),
+            message
+              ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
+              : null,
           ),
-          h('span', { className: 'drt-hint' },
-            '保存会写入本 profile 的 cordis.patch.yml，并重新加载 dsh-remote-token 与 connection 两个条目，无需重启。'),
         ),
-        h('p', { className: 'drt-intro' },
-          '注意：如果上一步保存时报错，也可以手动在 cordis.patch.yml 里改，改完需要重启 DSH。',
+
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-tabs' },
+            tabs.map(t => h('button', {
+              key: t.id,
+              type: 'button',
+              className: 'drt-tab',
+              'data-active': String(tab === t.id),
+              onClick: () => setTab(t.id),
+            }, t.label)),
+          ),
+          h('div', { className: 'drt-hint' }, tabs.find(t => t.id === tab)?.hint || ''),
+          snapshot
+            ? h('div', { className: 'drt-actions' },
+                h('pre', { className: 'drt-block', style: { width: '100%' } }, frpc[tab] || '（暂无）'),
+              )
+            : h('div', { className: 'drt-hint' }, '等待端口…'),
+          frpc[tab]
+            ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc[tab] }))
+            : null,
         ),
       )
     }

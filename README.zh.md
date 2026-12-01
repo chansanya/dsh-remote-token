@@ -41,10 +41,22 @@ dsh plugin --profile <profile> add ./dsh-remote-token
 
 | 字段 | 含义 |
 |---|---|
-| **公网域名** | 反向代理对外使用的域名，例如 `dsh.example.com`。只写主机名，不带协议和路径。 |
-| **信任的主机** | `/api` 栅栏接受的 authority，每行一个。必须包含你的公网域名，否则页面能打开但所有接口返回 403。 |
+| **公网地址** | 浏览器里实际输入的地址，例如 `dsh.example.com:7000` 或 `https://dsh.example.com`。主机加可选端口；带协议前缀也可以，它决定生成的链接用 http 还是 https。 |
+| **信任的主机** | `/api` 栅栏接受的 authority，每行一个。保存时公网地址会被**自动加进去** —— 少了它页面能打开但所有接口返回 403。 |
 
 保存后会重新挂载 `dsh-remote-token` 与 `connection` 两个条目，无需重启进程即可生效。
+
+### 自动生成 frpc 配置
+
+页面会按你选的传输方式生成一段 frpc `[[proxies]]`，其中 `localPort` 自动填入 DSH 实际监听的端口：
+
+| 标签页 | frpc 类型 | 说明 |
+|---|---|---|
+| **TCP** | `tcp` + `remotePort` | frps 公布一个端口，访问地址带这个端口。TLS 需要自己在前面套。 |
+| **HTTP** | `http` + `customDomains` | frps 在 `vhost_http_port` 上按域名路由，多个服务可共用 80。frps 到本机这一段是明文。 |
+| **HTTPS** | `https` + `customDomains` | frps 在 `vhost_https_port` 上路由并终结 TLS，证书配在 frps。 |
+
+所有变体都指向 `127.0.0.1`，因为 DSH 拒绝通配地址绑定。`localPort` 取自当前监听，DSH 换端口重启后需要重新复制这段配置。
 
 ## 令牌是怎么到达页面的
 
@@ -97,12 +109,14 @@ TLS 在外层终止（nginx、Caddy、Cloudflare）—— 绝不要把明文 HTT
     - id: dsh-remote-token
       name: 'dsh-remote-token'
       config:
-        publicHost: dsh.example.com
+        publicAddress: dsh.example.com:7000
 ```
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
-| `publicHost` | `''` | 初始公网域名，之后由设置页修改。 |
+| `publicAddress` | `''` | 初始公网地址（主机加可选端口），之后由设置页修改。 |
+
+1.1 之前的安装把这个键存为 `publicHost`；读取时两者都认，保存后会改写为 `publicAddress`。
 
 ## 诊断
 
