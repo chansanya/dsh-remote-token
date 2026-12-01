@@ -24,6 +24,7 @@ export const name = 'dsh-remote-token'
 
 import { appendFile, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { timingSafeEqual } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -43,6 +44,23 @@ const DATA_ROUTE = '/dsh-remote-token/data'
 
 /** Opens the profile patch's folder with the file selected. */
 const REVEAL_ROUTE = '/dsh-remote-token/reveal'
+
+/**
+ * Remote token lookup, guarded by the user's own key rather than the DSH token.
+ *
+ * The reason this exists: a launch token is minted per process, so after an
+ * unattended restart the operator has no way to reach the GUI and no way to
+ * read the new token. This route answers with the current login URL for anyone
+ * holding the key, from any address — which is exactly why the key lives in
+ * credentials (never in the patch file) and is compared in constant time.
+ */
+const LOOKUP_ROUTE = '/dsh-remote-token/token'
+
+/** Set or clear the lookup key; loopback only. */
+const KEY_ROUTE = '/dsh-remote-token/key'
+
+/** Credential record holding the lookup key. */
+const LOOKUP_RECORD = 'dsh-remote-token/lookup-key'
 
 /**
  * Where this plugin mirrors its state, cross-platform: under the DSH home so a
@@ -69,6 +87,56 @@ async function trace(line) {
   } catch {
     // Diagnostics must never break rendering.
   }
+}
+
+/**
+ * Read the lookup key from credentials.
+ *
+ * A grant record keeps it out of the profile patch file, matching how the
+ * Harness itself stores its launch-token secret.
+ *
+ * @returns the key string, or undefined when none is set.
+ */
+async function readLookupKey(ctx) {
+  const credentials = ctx.get('credentials')
+  if (typeof credentials?.readRecord !== 'function') return undefined
+  try {
+    const record = await credentials.readRecord(LOOKUP_RECORD)
+    const value = record?.payload?.key
+    return typeof value === 'string' && value !== '' ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Store or clear the lookup key. An empty value deletes the record. */
+async function writeLookupKey(ctx, value) {
+  const credentials = ctx.get('credentials')
+  if (typeof credentials?.modifyRecord !== 'function') {
+    throw new Error('当前 profile 没有 credentials 服务，无法保存密钥')
+  }
+  const key = String(value ?? '').trim()
+  if (key === '') {
+    await credentials.deleteRecord(LOOKUP_RECORD)
+    return
+  }
+  await credentials.modifyRecord(LOOKUP_RECORD, async () => ({
+    kind: 'grant',
+    payload: { version: 1, key },
+  }))
+}
+
+/** Constant-time string compare that never throws on a length mismatch. */
+function safeEqual(actual, expected) {
+  if (typeof actual !== 'string' || typeof expected !== 'string') return false
+  const a = Buffer.from(actual, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  if (a.length !== b.length) {
+    // Spend the same work on equal-length padding so the probe learns nothing.
+    timingSafeEqual(a, Buffer.alloc(a.length))
+    return false
+  }
+  return timingSafeEqual(a, b)
 }
 
 function localOrigin(ctx) {
@@ -123,12 +191,12 @@ function scriptJson(value) {
 
 /**
  * Parse a public address the user types: `host`, `host:port`, or a full
- * `scheme://host[:port][/path]`.
+ * `scheme://host[:port]`.
  *
- * The Settings page asks for the address a browser would use, so every form is
- * accepted and reduced to the three facts this plugin needs: the authority the
- * trust fence compares against, the scheme that decides the printed URL, and
- * the port a frp `remote_port` would occupy.
+ * A bare host defaults to **http**, because the common frp setup forwards a
+ * plain TCP port and the DSH listener itself speaks http; assuming https there
+ * produced URLs the browser could not open (`ERR_SSL_PROTOCOL_ERROR`). Writing
+ * the scheme explicitly still works and is the only way to get https.
  *
  * @returns {{ authority: string, hostname: string, port?: number, secure: boolean }}
  * @throws when the text is not a usable address.
@@ -137,7 +205,7 @@ function parsePublicAddress(value) {
   const raw = String(value ?? '').trim().replace(/\/+$/u, '')
   if (raw === '') throw new Error('请输入公网地址，例如 dsh.example.com:7000')
 
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(raw) ? raw : `https://${raw}`
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(raw) ? raw : `http://${raw}`
   let parsed
   try {
     parsed = new URL(withScheme)
@@ -388,17 +456,24 @@ export function apply(ctx, config) {
       ...typed,
     ])]
 
+    // Persist the scheme alongside the authority. Storing only `authority` would
+    // drop an explicit `https://` and re-parse later as http, because a bare
+    // host defaults to http.
+    const storedAddress = address === undefined
+      ? ''
+      : address.secure ? `https://${address.authority}` : address.authority
+
     await editor.edit(tokenEntry, current => ({
       ...current,
-      publicAddress: address === undefined ? '' : address.authority,
+      publicAddress: storedAddress,
     }))
     await editor.edit(connectionEntry, current => ({ ...current, trustedHosts }))
     await remount()
-    void trace(`saved publicAddress=${address?.authority ?? 'empty'} trustedHosts=${trustedHosts.join(',') || 'none'}`)
+    void trace(`saved publicAddress=${storedAddress || 'empty'} trustedHosts=${trustedHosts.join(',') || 'none'}`)
     return {
-      publicAddress: address?.authority ?? '',
+      publicAddress: storedAddress,
       trustedHosts,
-      ...(loginLinks(ctx, address?.authority ?? '') ?? {}),
+      ...(loginLinks(ctx, storedAddress) ?? {}),
     }
   }
 
@@ -471,7 +546,7 @@ export function apply(ctx, config) {
      * address. A proxied public visit is refused here — that session already
      * holds a cookie but this route deliberately stays a local surface.
      */
-    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: DATA_ROUTE, handler: (req, res) => {
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: DATA_ROUTE, handler: async (req, res) => {
       const remote = String(req.socket?.remoteAddress ?? '')
       const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.')
       if (!loopback) {
@@ -480,7 +555,7 @@ export function apply(ctx, config) {
       }
       try {
         const settings = currentSettings(ctx)
-        let links = loginLinks(ctx, settings.publicAddress)
+        const links = loginLinks(ctx, settings.publicAddress)
         if (links === undefined) {
           // No listener bound yet; still answer so the page can explain why.
           throw new Error('Web 端口尚未绑定')
@@ -489,6 +564,7 @@ export function apply(ctx, config) {
           ok: true,
           ...settings,
           ...links,
+          lookupKeyConfigured: (await readLookupKey(ctx)) !== undefined,
           frpc: {
             tcp: frpcProxy('tcp', links),
             http: frpcProxy('http', links),
@@ -511,5 +587,64 @@ export function apply(ctx, config) {
         replyJson(res, 400, { ok: false, message: String(error?.message ?? error) })
       }
     } }), 'dsh-remote-token: save route')
+
+    /**
+     * Set or clear the lookup key. Loopback-only: this is the host owner
+     * configuring their own key, never a remote action.
+     */
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: KEY_ROUTE, handler: async (req, res) => {
+      const remote = String(req.socket?.remoteAddress ?? '')
+      const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.')
+      if (!loopback) {
+        replyJson(res, 403, { ok: false, message: '仅允许本机设置密钥' })
+        return
+      }
+      try {
+        const body = await readJson(req)
+        await writeLookupKey(ctx, body?.key)
+        const configured = (await readLookupKey(ctx)) !== undefined
+        void trace(`lookup key ${configured ? 'set' : 'cleared'}`)
+        replyJson(res, 200, { ok: true, configured })
+      } catch (error) {
+        replyJson(res, 400, { ok: false, message: String(error?.message ?? error) })
+      }
+    } }), 'dsh-remote-token: key route')
+
+    /**
+     * Answer the current login URL to a caller holding the key.
+     *
+     * This route deliberately accepts remote callers: it exists so an operator
+     * can recover the token after an unattended restart. The key is the whole
+     * fence, so it is compared in constant time and never echoed back.
+     */
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: LOOKUP_ROUTE, handler: async (req, res) => {
+      const expected = await readLookupKey(ctx)
+      if (expected === undefined) {
+        replyJson(res, 404, { ok: false, message: '未设置密钥' })
+        return
+      }
+      const suppliedHeader = req.headers['x-remote-key']
+      const supplied = Array.isArray(suppliedHeader) ? suppliedHeader[0] : suppliedHeader
+      if (!safeEqual(supplied, expected)) {
+        void trace('lookup rejected: key mismatch')
+        // No body detail: a wrong key learns nothing about the right one.
+        replyJson(res, 401, { ok: false, message: '密钥不正确' })
+        return
+      }
+      try {
+        const settings = currentSettings(ctx)
+        const links = loginLinks(ctx, settings.publicAddress)
+        if (links === undefined) throw new Error('Web 端口尚未绑定')
+        replyJson(res, 200, {
+          ok: true,
+          url: links.remoteUrl ?? links.localUrl,
+          localUrl: links.localUrl,
+          token: links.token,
+          publicAddress: settings.publicAddress,
+        })
+      } catch (error) {
+        replyJson(res, 500, { ok: false, message: String(error?.message ?? error) })
+      }
+    } }), 'dsh-remote-token: lookup route')
   })
 }

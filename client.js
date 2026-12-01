@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
     const SAVE_ROUTE = '/dsh-remote-token/save'
     const DATA_ROUTE = '/dsh-remote-token/data'
     const REVEAL_ROUTE = '/dsh-remote-token/reveal'
+    const KEY_ROUTE = '/dsh-remote-token/key'
 
     /** The index row, when this document was rendered after the plugin loaded. */
     function readSnapshot() {
@@ -115,6 +116,10 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState(undefined)
       const [tab, setTab] = useState('tcp')
+      const [keyDraft, setKeyDraft] = useState('')
+      const [keyBusy, setKeyBusy] = useState(false)
+      const [keyMessage, setKeyMessage] = useState(undefined)
+      const [keyConfigured, setKeyConfigured] = useState(false)
 
       // The read is a request, so the values land after the first paint. Seed the
       // fields once, and only while they are still empty, so a value the user has
@@ -123,6 +128,7 @@ window.__ModuleLoader__.load({
         if (snapshot === undefined) return
         setAddress(previous => previous === '' ? (snapshot.publicAddress || '') : previous)
         setTrusted(previous => previous === '' ? (snapshot.trustedHosts || []).join('\n') : previous)
+        setKeyConfigured(snapshot.lookupKeyConfigured === true)
       }, [snapshot])
 
       const submit = async () => {
@@ -170,6 +176,39 @@ window.__ModuleLoader__.load({
           setMessage({ kind: 'ok', text: '已在资源管理器中打开' })
         } catch (error) {
           setMessage({ kind: 'err', text: String(error?.message || error) })
+        }
+      }
+
+      /**
+       * Save the lookup key.
+       *
+       * The key is stored in credentials, not in the profile patch file, so this
+       * sends it once and never reads it back; the page only learns whether one
+       * is configured.
+       */
+      const saveKey = async () => {
+        setKeyBusy(true)
+        setKeyMessage(undefined)
+        try {
+          const response = await fetch(KEY_ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ key: keyDraft.trim() }),
+          })
+          const body = await response.json().catch(() => undefined)
+          if (!response.ok || body?.ok !== true) {
+            throw new Error(body?.message ?? `保存失败（HTTP ${response.status}）`)
+          }
+          setKeyConfigured(body.configured === true)
+          setKeyDraft('')
+          setKeyMessage({
+            kind: 'ok',
+            text: body.configured ? '密钥已保存' : '密钥已清除',
+          })
+        } catch (error) {
+          setKeyMessage({ kind: 'err', text: String(error?.message || error) })
+        } finally {
+          setKeyBusy(false)
         }
       }
 
@@ -243,6 +282,41 @@ window.__ModuleLoader__.load({
               ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
               : null,
           ),
+        ),
+
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-row' },
+            h('div', { className: 'drt-title' }, '远程取令牌'),
+            h('div', { className: 'drt-hint' },
+              keyConfigured
+                ? '已设置密钥。机器重启后可远程获取新令牌。'
+                : '设置一个自己的密钥，之后可通过接口远程读取当前登录地址。',
+            ),
+          ),
+          h(Field, {
+            label: keyConfigured ? '更换密钥（留空并保存 = 清除）' : '设置密钥',
+            value: keyDraft,
+            onChange: setKeyDraft,
+            placeholder: keyConfigured ? '输入新密钥可更换' : '输入一个足够长的随机字符串',
+            rows: 1,
+            hint: '存入 credentials，不写进配置文件；页面不会再显示原文',
+          }),
+          h('div', { className: 'drt-actions' },
+            h('button', {
+              type: 'button',
+              className: 'drt-btn',
+              disabled: keyBusy || (keyDraft.trim() === '' && !keyConfigured),
+              onClick: saveKey,
+            }, keyBusy ? '保存中…' : (keyDraft.trim() === '' && keyConfigured ? '清除密钥' : '保存密钥')),
+            keyMessage
+              ? h('span', { className: keyMessage.kind === 'ok' ? 'drt-ok' : 'drt-err' }, keyMessage.text)
+              : null,
+          ),
+          keyConfigured
+            ? h('div', { className: 'drt-hint' },
+                '外部获取方式：GET /dsh-remote-token/token，请求头 X-Remote-Key: <你的密钥>',
+              )
+            : null,
         ),
 
         h('div', { className: 'drt-card' },
