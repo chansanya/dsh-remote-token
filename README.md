@@ -42,7 +42,9 @@ The same page edits two profile values and writes them through DSH's config edit
 | Field | Meaning |
 |---|---|
 | **Public address** | What a browser types, e.g. `dsh.example.com:7000` or `https://dsh.example.com`. Host plus optional port; a scheme prefix is accepted and decides the printed URL. |
-| **Trusted hosts** | Authorities the `/api` fence accepts, one per line. The public address is added automatically on save — without it the page loads but every API call returns 403. |
+| **Other trusted hosts** | More authorities the fence accepts, one per line — a LAN address, an internal name, a second domain. The public address joins the list automatically on save. |
+
+Leaving extra hosts out is fine; leaving the public address out of the fence is not, which is why it is added for you.
 
 Saving remounts the `dsh-remote-token` and `connection` rows, so the change applies without restarting the process.
 

@@ -206,6 +206,9 @@ window.__ModuleLoader__.load({
 
       const [mode, setMode] = useState('token')
       const [address, setAddress] = useState('')
+      // Authorities beyond the public address: the LAN name, a local IP, a
+      // second domain. One per line.
+      const [extraHosts, setExtraHosts] = useState('')
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState(undefined)
       const [transport, setTransport] = useState('http')
@@ -235,33 +238,45 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (snapshot === undefined) return
         setAddress(previous => previous === '' ? (snapshot.publicAddress || '') : previous)
+        // Show the fence as stored, minus the public address (which the field
+        // above already represents). Seeded once, like the address, so a value
+        // the user is editing is never overwritten.
+        setExtraHosts(previous => previous === ''
+          ? (snapshot.trustedHosts || [])
+              .filter(host => host !== snapshot.publicAddress)
+              .join('\n')
+          : previous)
         // Show the stored key so it can be copied again later; without this a
         // forgotten key could only be recovered by generating a new one.
         setKeyDraft(previous => previous === '' ? (snapshot.lookupKey || '') : previous)
       }, [snapshot])
 
       /**
-       * Save the public address.
+       * Save the public address and any extra trusted authorities.
        *
-       * The trust fence and the advertised URL always name the same authority,
-       * so the page asks for it once: the address is written to `trustedHosts`
-       * as well, which is what would otherwise be typed a second time.
+       * The public address always joins `trustedHosts`, because the fence
+       * compares against the request authority. Extra entries cover the other
+       * ways the same instance is reached — a LAN address while the public one
+       * goes through the tunnel, for example.
        */
       const submit = async () => {
         setBusy(true)
         setMessage(undefined)
         try {
-          const value = address.trim()
           const response = await fetch(SAVE_ROUTE, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            // trustedHosts is sent empty: the host route adds the address
-            // itself, and any value typed here would only duplicate it.
-            body: JSON.stringify({ publicAddress: value, trustedHosts: '' }),
+            body: JSON.stringify({
+              publicAddress: address.trim(),
+              trustedHosts: extraHosts,
+            }),
           })
           const body = await response.json()
           if (!body.ok) throw new Error(body.message || '保存失败')
           setAddress(body.publicAddress || '')
+          // The address is folded into the list server-side; show the result so
+          // the page matches what was stored.
+          setExtraHosts(Array.isArray(body.trustedHosts) ? body.trustedHosts.join('\n') : extraHosts)
           setMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
           setMessage({ kind: 'err', text: String(error?.message || error) })
@@ -472,7 +487,10 @@ window.__ModuleLoader__.load({
         { id: 'tcp', label: 'TCP' },
       ]
 
-      /** One address field; it feeds both the fence and the advertised URL. */
+      /**
+       * The address field feeds both the advertised URL and the trust fence;
+       * the extra field adds the other ways the same instance is reached.
+       */
       const frpTab = [
         h('div', { className: 'drt-card' },
           h(Field, {
@@ -480,6 +498,14 @@ window.__ModuleLoader__.load({
             value: address,
             onChange: setAddress,
             placeholder: 'dsh.example.com:9568',
+          }),
+          h(Field, {
+            label: '其他信任主机',
+            value: extraHosts,
+            onChange: setExtraHosts,
+            placeholder: '192.168.1.10:3080\nnas.local',
+            rows: 3,
+            hint: '每行一个，用于局域网、内网域名等；公网地址会自动加入',
           }),
           h('div', { className: 'drt-actions' },
             h('button', {
@@ -492,7 +518,6 @@ window.__ModuleLoader__.load({
               ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
               : null,
           ),
-          h('div', { className: 'drt-hint' }, '保存后同时写入信任主机'),
         ),
 
         h('div', { className: 'drt-card' },

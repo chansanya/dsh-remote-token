@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.0
+
+- The frp tab exposes extra trusted hosts again: the fence often needs a LAN name beside the public one. The public address still joins the list automatically.
+
 ## 1.9.0
 
 - **Removed the `reveal` route.** Opening a file manager needs a desktop session, and the button had no entry in the page anyway; a headless server has neither DISPLAY nor `xdg-open`. The plugin now contains no platform-specific code at all.
