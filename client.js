@@ -535,16 +535,20 @@ window.__ModuleLoader__.load({
        * TCP carries its own remote port, HTTP shares frps' vhost port. Left
        * undefined when the pieces needed for an accurate URL are missing, so the
        * page says so instead of printing a guess.
+       *
+       * The launch token is appended when there is one: without it the URL opens a
+       * 401, so a copy-ready address that omits it is not actually copy-ready.
        */
       const frpAccessUrl = (() => {
         const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
         if (domain === '') return undefined
-        if (frpKind === 'http') {
-          const port = Number.parseInt(vhostPortDraft, 10)
-          return Number.isInteger(port) && port > 0 ? `http://${domain}:${port}/` : undefined
-        }
-        const port = Number.parseInt(remotePortDraft, 10)
-        return Number.isInteger(port) && port > 0 ? `http://${domain}:${port}/` : undefined
+        const port = frpKind === 'http'
+          ? Number.parseInt(vhostPortDraft, 10)
+          : Number.parseInt(remotePortDraft, 10)
+        if (!Number.isInteger(port) || port <= 0) return undefined
+        const base = `http://${domain}:${port}/`
+        const token = snapshot?.token
+        return token ? `${base}?token=${encodeURIComponent(token)}` : base
       })()
 
       /**
