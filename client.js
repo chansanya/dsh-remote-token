@@ -232,7 +232,7 @@ window.__ModuleLoader__.load({
         .drt-code { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
         .drt-block { margin: 0; width: 100%; white-space: pre; overflow-x: auto; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 8px 10px; font: 12px/18px var(--ds-font-family-code); box-sizing: border-box; }
         .drt-field { display: flex; flex-direction: column; gap: 3px; }
-        .drt-input { width: 100%; box-sizing: border-box; resize: vertical; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
+        .drt-input { width: 100%; box-sizing: border-box; resize: none; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 5px 8px; font: 12px/18px var(--ds-font-family-code); }
         .drt-input:focus { outline: none; border-color: var(--dsw-alias-border-l3); }
         .drt-hint { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
         .drt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
