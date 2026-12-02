@@ -10,6 +10,12 @@ DSH **每次启动都会重新生成一个 launch token**，并且只通过它�
 
 ## 安装
 
+从 npm 安装：
+
+```bash
+dsh plugin --profile <profile> add dsh-remote-token
+```
+
 从 GitHub 安装：
 
 ```bash

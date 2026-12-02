@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.2
+
+- **The package is published to npm.** `dsh plugin --profile <profile> add dsh-remote-token`
+  now installs it the same way as any other package, alongside the existing
+  `github:` form.
+- A tag push publishes to the registry as well as creating the GitHub release.
+  The npm job re-runs the version and syntax checks, prints the shipped file
+  list, and refuses to continue when the version already exists — a published
+  version cannot be replaced.
+- `peerDependencies` are marked optional, so installing the package on its own
+  does not warn about a Host that is not there.
 ## 1.4.1
 
 ### The frp tab can save

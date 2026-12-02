@@ -10,6 +10,12 @@ DSH mints a **launch token on every process start** and only ever hands it to th
 
 ## Install
 
+From npm:
+
+```bash
+dsh plugin --profile <profile> add dsh-remote-token
+```
+
 From GitHub:
 
 ```bash
