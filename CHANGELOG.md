@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.3
+
+- Publishing from the tag workflow now works end to end. Two things had to line
+  up: trusted publishing needs npm CLI 11.5.1+ (Node 22 bundles 10.x, so the job
+  upgrades npm first), and `setup-node` writes a placeholder `_authToken` into
+  `.npmrc` whenever `registry-url` is set, which makes npm skip the OIDC exchange
+  and sign a provenance statement before failing with a bare 404.
+
 ## 1.4.2
 
 - **The package is published to npm.** `dsh plugin --profile <profile> add dsh-remote-token`

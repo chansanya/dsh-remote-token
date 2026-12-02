@@ -46,6 +46,14 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
 
+      - name: Upgrade npm for trusted publishing
+        run: |
+          # Node 22 bundles npm 10.x, which predates the OIDC exchange. Without
+          # this the publish signs a provenance statement and then fails with a
+          # bare 404 from the registry.
+          npm install -g npm@latest
+          npm --version
+
       - name: Resolve the version
         id: version
         run: |
@@ -82,6 +90,16 @@ jobs:
         run: |
           echo "npm $(npm --version), node $(node --version)"
 
+          # setup-node writes a placeholder `_authToken` into .npmrc whenever
+          # `registry-url` is set, which makes npm skip the OIDC exchange and sign
+          # a provenance statement before failing with a bare 404. Removing the
+          # line leaves registry-url in place and lets trusted publishing run.
+          if [ -f "$NPM_CONFIG_USERCONFIG" ]; then
+            grep -v '_authToken' "$NPM_CONFIG_USERCONFIG" > /tmp/npmrc || true
+            mv /tmp/npmrc "$NPM_CONFIG_USERCONFIG"
+            echo "authToken lines in .npmrc: $(grep -c _authToken "$NPM_CONFIG_USERCONFIG" || true)"
+          fi
+
           # The registry refuses a version that already exists, so check first and
           # say so plainly instead of failing inside the upload.
           if npm view "dsh-remote-token@$VERSION" version >/dev/null 2>&1; then
@@ -89,7 +107,4 @@ jobs:
             exit 1
           fi
 
-          # No NODE_AUTH_TOKEN on purpose: the OIDC exchange happens inside npm
-          # publish, and a stale token in the environment would mask a broken
-          # trusted-publisher configuration.
           npm publish --access public --provenance
