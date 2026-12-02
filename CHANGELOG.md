@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.0
+
+### Each transport keeps its own domain
+
+Both transports shared one address field, so the TCP tab and the HTTP tab wrote
+to the same key. Switching tabs carried the other transport's host across, and
+in the worst case the generated `customDomains` disagreed with the domain shown
+directly above it.
+
+Each transport now stores its own host and port:
+
+```yaml
+frpKind: tcp
+tcpHost: dsh.example.com
+tcpPort: 9568
+httpHost: yfdsh.example.com
+httpPort: 9551
+```
+
+Saving keeps both, and the fence receives one authority per configured
+transport, so neither is silently revoked by editing the other. This is the
+normal shape: a TCP tunnel and an frps vhost are separate services and regularly
+live under different names.
+
+A profile from the single-address layout is read as the TCP host, so upgrading
+loses nothing.
+
 ## 1.3.5
 
 ### The settings page is reorganised into three tabs
