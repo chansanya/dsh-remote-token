@@ -471,6 +471,9 @@ export function apply(ctx, config) {
     }
     const tokenEntry = findConfigRow(editor, TOKEN_ENTRY_ID)
     const connectionEntry = findConfigRow(editor, CONNECTION_ENTRY_ID)
+    // Record what the editor actually offers: a row missing here is the usual
+    // reason a save reports it cannot find the entry.
+    void trace(`save rows: ${editor.entries().map(entry => entry.options?.id).join(',')}`)
     if (tokenEntry === undefined || connectionEntry === undefined) {
       const missing = [
         tokenEntry === undefined ? TOKEN_ENTRY_ID : undefined,
@@ -508,19 +511,16 @@ export function apply(ctx, config) {
     if (httpHost !== '') derivedHosts.push(httpPort !== undefined ? `${httpHost}:${httpPort}` : httpHost)
     const trustedHosts = [...new Set([...derivedHosts, ...typed])]
 
-    await editor.edit(tokenEntry, current => ({
-      ...current,
+    // Replace the whole config instead of spreading `current` and blanking a
+    // few keys: `undefined` is not a dependable way to delete one — it can
+    // survive as null or be merged away, leaving the old single-address field
+    // to shadow the per-transport ones on the next read.
+    await editor.edit(tokenEntry, () => ({
       frpKind,
-      tcpHost,
-      tcpPort,
-      httpHost,
-      httpPort,
-      // Drop the fields from the single-address layout so they cannot shadow the
-      // per-transport ones on the next read.
-      publicAddress: undefined,
-      publicHost: undefined,
-      remotePort: undefined,
-      vhostPort: undefined,
+      ...(tcpHost !== '' ? { tcpHost } : {}),
+      ...(tcpPort !== undefined ? { tcpPort } : {}),
+      ...(httpHost !== '' ? { httpHost } : {}),
+      ...(httpPort !== undefined ? { httpPort } : {}),
     }))
     await editor.edit(connectionEntry, current => ({ ...current, trustedHosts }))
     await remount()

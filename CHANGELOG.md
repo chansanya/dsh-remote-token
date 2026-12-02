@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.4.1
+
+### The frp tab can save
+
+It had no save action. The fields were local state, while the stanza beneath them
+is generated from what the server holds, so filling in a domain produced no
+output and no way to make it stick — the trust tab's button was the only one on
+the page, and it sits behind a different tab.
+
+### Saved values reach the panel that displays them
+
+The settings read ran once on mount, and its `reload` re-read the value carried
+in `index.html` rather than asking the server. After a save the generated stanza
+therefore kept showing the pre-save state. `reload` now triggers a fresh request.
+
+### Config is replaced, not merged
+
+Clearing the old single-address keys with `undefined` was not reliable —
+the value could survive as `null` or be merged away, leaving the legacy field to
+shadow the per-transport ones. The row's config is now written as a whole.
+
 ## 1.4.0
 
 ### Each transport keeps its own domain

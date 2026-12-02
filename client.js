@@ -29,6 +29,9 @@ window.__ModuleLoader__.load({
     function useSnapshot() {
       const [snapshot, setSnapshot] = useState(() => readSnapshot())
       const [error, setError] = useState(undefined)
+      // Bumping this re-runs the fetch below, which is how a save pulls the
+      // derived values back from the server.
+      const [revision, setRevision] = useState(0)
 
       useEffect(() => {
         let cancelled = false
@@ -50,9 +53,16 @@ window.__ModuleLoader__.load({
         // Refresh on mount; the row from index.html already covers the common case.
         void load()
         return () => { cancelled = true }
-      }, [])
+      }, [revision])
 
-      return { snapshot, error, reload: () => setSnapshot(readSnapshot()) }
+      return {
+        snapshot,
+        error,
+        // Re-fetch instead of re-reading the global: after a save the server
+        // holds the new values, while the global still carries what index.html
+        // rendered beforehand.
+        reload: () => setRevision(previous => previous + 1),
+      }
     }
 
     /**
@@ -210,7 +220,7 @@ window.__ModuleLoader__.load({
     }
 
     function RemoteAccessSection() {
-      const { snapshot } = useSnapshot()
+      const { snapshot, reload } = useSnapshot()
       const frpc = snapshot?.frpc || {}
 
       const [mode, setMode] = useState('token')
@@ -320,6 +330,9 @@ window.__ModuleLoader__.load({
           setExtraHosts(Array.isArray(body.trustedHosts)
             ? body.trustedHosts.filter(host => !derivedAuthorities(body).includes(host)).join('\n')
             : extraHosts)
+          // Pull the recomputed stanza and fence, so the panel below and the
+          // trust tab reflect what the server now holds.
+          reload()
           setMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
           setMessage({ kind: 'err', text: String(error?.message || error) })
@@ -626,6 +639,20 @@ window.__ModuleLoader__.load({
                   h(CopyButton, { text: frpAccessUrl }),
                 )
               : h('div', { className: 'drt-hint' }, '填写域名和端口后生成'),
+          ),
+          // The fields above are local until saved, and the stanza below is
+          // generated from what the server holds — so a save action belongs on
+          // this card, not only on the trust tab.
+          h('div', { className: 'drt-actions' },
+            h('button', {
+              type: 'button',
+              className: 'drt-btn',
+              disabled: busy,
+              onClick: submit,
+            }, busy ? '保存中…' : '保存'),
+            message
+              ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
+              : null,
           ),
         ),
 
