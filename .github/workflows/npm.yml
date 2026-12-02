@@ -1,15 +1,20 @@
 # Publish to npm when a version tag is pushed.
 #
-# Runs after the Release job has created the GitHub release for the same tag, so
-# a broken tag fails before anything reaches the registry. The two are separate
-# workflows rather than one job chain: a registry outage should not block the
-# GitHub release, and a failed publish can be re-run without touching the tag.
+# Separate from release.yml rather than one job chain: a registry outage should
+# not block the GitHub release, and a failed publish can be re-run without
+# touching the tag.
 #
-# Authentication is a granular access token in the `NPM_TOKEN` secret. Trusted
-# publishing (OIDC) would avoid the secret, but npm cannot grant it for a
-# package's first version — the trust relationship has to be configured against a
-# package that already exists. Once this has published at least one version,
-# switching to OIDC is a settings change plus deleting the secret.
+# Authentication is npm trusted publishing (OIDC): the runner asks npm for a
+# short-lived credential tied to this exact workflow, so there is no token to
+# store, rotate, or leak. npm grants it because the package page lists this
+# repository and the workflow filename below as a trusted publisher.
+#
+# Two consequences of that handshake worth knowing before editing:
+#
+#   - The filename must stay `npm.yml`. npm matches it literally, so renaming the
+#     file without updating the package settings makes every publish fail.
+#   - The job needs `id-token: write`; without it the OIDC token is never minted
+#     and npm answers with an authentication error rather than a permission one.
 name: npm
 
 on:
@@ -25,8 +30,8 @@ on:
 
 permissions:
   contents: read
-  # Lets `npm publish --provenance` sign an attestation linking the tarball to
-  # this workflow run, so consumers can verify what they install.
+  # Mints the OIDC token npm exchanges for a publish credential, and signs the
+  # provenance attestation that goes with it.
   id-token: write
 
 jobs:
@@ -37,8 +42,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # Trusted publishing needs 22.14+, and provenance signing is only
-          # supported from the same floor.
+          # Trusted publishing needs npm CLI 11.5.1+, which Node 22.14+ ships.
           node-version: 22
           registry-url: https://registry.npmjs.org
 
@@ -74,27 +78,18 @@ jobs:
 
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::The NPM_TOKEN secret is not set. Create a granular access token with read-write access to this package, then add it under Settings → Secrets and variables → Actions."
-            exit 1
-          fi
+          echo "npm $(npm --version), node $(node --version)"
 
-          # The registry rejects a version that already exists, so check first and
-          # report that plainly instead of failing inside npm's upload.
+          # The registry refuses a version that already exists, so check first and
+          # say so plainly instead of failing inside the upload.
           if npm view "dsh-remote-token@$VERSION" version >/dev/null 2>&1; then
             echo "::error::Version $VERSION is already on npm. Bump package.json and tag again — a published version cannot be replaced."
             exit 1
           fi
 
-          # Publish with an attestation when the registry accepts one. A granular
-          # token lacking the matching registry permission fails the whole publish
-          # on `--provenance`, and shipping the package matters more than the
-          # attestation, so fall back once without it.
-          if npm publish --access public --provenance; then
-            exit 0
-          fi
-          echo "::warning::Publishing with provenance failed; retrying without it."
-          npm publish --access public
+          # No NODE_AUTH_TOKEN on purpose: the OIDC exchange happens inside npm
+          # publish, and a stale token in the environment would mask a broken
+          # trusted-publisher configuration.
+          npm publish --access public --provenance

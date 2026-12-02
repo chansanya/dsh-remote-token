@@ -31,7 +31,7 @@ git push && git push origin v<version>
 2. Prints `npm pack --dry-run` so the shipped file list is in the log.
 3. Refuses to continue when the version already exists — a published version
    cannot be replaced, and the registry's own error is less obvious.
-4. Publishes with `--provenance`, falling back once without it.
+4. Publishes with `--provenance`, authenticated by OIDC rather than a token.
 
 Both can be re-run for an existing tag:
 
@@ -42,23 +42,38 @@ gh workflow run npm.yml -f tag=v<version>
 
 ## npm credentials
 
-The npm jobs read a granular access token from the `NPM_TOKEN` secret. To set it
-up, once:
+Publishing uses npm **trusted publishing (OIDC)** — no token is stored anywhere.
+The runner asks npm for a short-lived credential bound to this exact workflow,
+and npm grants it because the package page lists this repository and `npm.yml`
+as a trusted publisher.
 
-1. Sign in at npmjs.com → **Access Tokens** → **Generate New Token** →
-   **Granular**.
-2. Scope it to this package, give it **Read and write**, and set an expiry.
-3. Copy the token into the repository's
-   **Settings → Secrets and variables → Actions → NPM_TOKEN**.
+The configuration lives at **npmjs.com → dsh-remote-token → Settings → Trusted
+publishing**:
 
-npm removed legacy tokens in November 2025, and `npm login` now issues a session
-that expires in two hours, so neither is usable from CI.
+| Field | Value |
+|---|---|
+| Organization or user | `chansanya` |
+| Repository | `dsh-remote-token` |
+| Workflow filename | `npm.yml` |
+| Environment name | *(empty)* |
+| Allowed actions | **`npm publish`** and `npm stage publish` |
 
-Trusted publishing (OIDC) would remove the secret, but npm only lets you grant it
-for a package that already exists — the trust relationship is configured against
-the package page. After the first version is on the registry, it becomes an
-option: configure the trusted publisher, delete `NPM_TOKEN`, and drop the
-`NODE_AUTH_TOKEN` line from the workflow.
+Two things break it silently:
+
+- **`npm publish` must be ticked.** Newer trusted publishers default to
+  `npm stage publish` only, which uploads a version that waits for manual
+  approval — the publish "succeeds" while `latest` never moves.
+- **The filename is matched literally.** Renaming `npm.yml` without updating
+  the package settings makes every publish fail with an authentication error.
+
+npm expires a trusted publisher that is never used, so configure it and then
+publish within the window npm shows on the package page.
+
+### The first version
+
+npm only grants trusted publishing for a package that already exists, so the
+first version had to be published by hand. That is done — `1.4.2` is on the
+registry — and no token is needed from here on.
 
 ## Version rules
 
