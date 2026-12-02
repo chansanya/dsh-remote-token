@@ -189,23 +189,42 @@ window.__ModuleLoader__.load({
       return text.slice(0, 6) + '••••••••••••' + text.slice(-4)
     }
 
+    /**
+     * The authorities the two transports contribute to the fence.
+     *
+     * The page shows these in their own fields, so they are subtracted from the
+     * free-form list to avoid presenting the same value twice.
+     */
+    function derivedAuthorities(snapshot) {
+      if (!snapshot) return []
+      const out = []
+      const authority = (host, port) => {
+        if (!host) return undefined
+        return Number.isInteger(port) ? `${host}:${port}` : host
+      }
+      const tcp = authority(snapshot.tcpHost, snapshot.tcpPort)
+      const http = authority(snapshot.httpHost, snapshot.httpPort)
+      if (tcp) out.push(tcp)
+      if (http) out.push(http)
+      return out
+    }
+
     function RemoteAccessSection() {
       const { snapshot } = useSnapshot()
       const frpc = snapshot?.frpc || {}
 
       const [mode, setMode] = useState('token')
-      const [address, setAddress] = useState('')
-      // Authorities beyond the public address: the LAN name, a local IP, a
-      // second domain. One per line.
       const [extraHosts, setExtraHosts] = useState('')
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState(undefined)
-      // Which frp transport the profile uses; decides which fields apply.
+      // Which frp transport the profile uses; decides which fields are shown.
       const [frpKind, setFrpKind] = useState('tcp')
-      // TCP claims its own remote port; HTTP shares frps' vhost port. Kept as
-      // text so an empty box means "unset" rather than 0.
-      const [remotePortDraft, setRemotePortDraft] = useState('')
-      const [vhostPortDraft, setVhostPortDraft] = useState('')
+      // Each transport owns its domain and port. They are separate services, so
+      // one shared field would overwrite the other when the tab is switched.
+      const [tcpHostDraft, setTcpHostDraft] = useState('')
+      const [tcpPortDraft, setTcpPortDraft] = useState('')
+      const [httpHostDraft, setHttpHostDraft] = useState('')
+      const [httpPortDraft, setHttpPortDraft] = useState('')
 
       // The proxy configs are reference material: collapsed until asked for.
       const [proxyOpen, setProxyOpen] = useState(false)
@@ -234,26 +253,22 @@ window.__ModuleLoader__.load({
       // already typed is never overwritten.
       useEffect(() => {
         if (snapshot === undefined) return
-        // The stored address carries a port for TCP and none for HTTP, but the
-        // domain field wants the host alone; the port has its own box.
-        setAddress(previous => previous === ''
-          ? String(snapshot.publicAddress || '').replace(/:\d+$/u, '')
-          : previous)
         setFrpKind(snapshot.frpKind === 'http' ? 'http' : 'tcp')
-        setRemotePortDraft(previous => previous === ''
-          ? (snapshot.remotePort === undefined
-              ? (snapshot.publicPort === undefined ? '' : String(snapshot.publicPort))
-              : String(snapshot.remotePort))
+        // Each transport seeds from its own stored pair, so switching tabs shows
+        // that transport's values instead of carrying the other one over.
+        setTcpHostDraft(previous => previous === '' ? (snapshot.tcpHost || '') : previous)
+        setTcpPortDraft(previous => previous === ''
+          ? (snapshot.tcpPort === undefined ? '' : String(snapshot.tcpPort))
           : previous)
-        setVhostPortDraft(previous => previous === ''
-          ? (snapshot.vhostPort === undefined ? '' : String(snapshot.vhostPort))
+        setHttpHostDraft(previous => previous === '' ? (snapshot.httpHost || '') : previous)
+        setHttpPortDraft(previous => previous === ''
+          ? (snapshot.httpPort === undefined ? '' : String(snapshot.httpPort))
           : previous)
-        // Show the fence as stored, minus the public authority (which the domain
-        // field already represents). Seeded once, like the rest, so a value the
-        // user is editing is never overwritten.
+        // Show only what the user typed by hand: the authorities derived from
+        // the two transports above are already visible in their fields.
         setExtraHosts(previous => previous === ''
           ? (snapshot.trustedHosts || [])
-              .filter(host => host !== snapshot.publicAddress)
+              .filter(host => !derivedAuthorities(snapshot).includes(host))
               .join('\n')
           : previous)
         // Show the stored key so it can be copied again later; without this a
@@ -273,37 +288,37 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setMessage(undefined)
         try {
-          // Send the pieces separately: the server builds the fence entries from
-          // the domain plus each port, so both transports stay reachable whichever
-          // one is currently selected.
-          const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
-          const remotePort = Number.parseInt(remotePortDraft, 10)
-          const vhostPort = Number.parseInt(vhostPortDraft, 10)
-          const portOrUndefined = port => (Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined)
-          const authority = frpKind === 'tcp' && portOrUndefined(remotePort) !== undefined
-            ? `${domain}:${remotePort}`
-            : domain
+          // Four independent values: each transport carries its own domain and
+          // port, so saving one never touches the other.
+          const clean = value => String(value ?? '').trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
+          const portOrUndefined = value => {
+            const port = Number.parseInt(value, 10)
+            return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined
+          }
+          const payload = {
+            frpKind,
+            tcpHost: clean(tcpHostDraft),
+            tcpPort: portOrUndefined(tcpPortDraft),
+            httpHost: clean(httpHostDraft),
+            httpPort: portOrUndefined(httpPortDraft),
+            trustedHosts: extraHosts,
+          }
 
           const response = await fetch(SAVE_ROUTE, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              publicAddress: authority,
-              trustedHosts: extraHosts,
-              frpKind,
-              remotePort: portOrUndefined(remotePort),
-              vhostPort: portOrUndefined(vhostPort),
-            }),
+            body: JSON.stringify(payload),
           })
           const body = await response.json()
           if (!body.ok) throw new Error(body.message || '保存失败')
-          setAddress(String(body.publicAddress || '').replace(/:\d+$/u, ''))
-          if (body.remotePort !== undefined) setRemotePortDraft(String(body.remotePort))
-          if (body.vhostPort !== undefined) setVhostPortDraft(String(body.vhostPort))
-          // The authority is folded into the list server-side; show the result so
-          // the page matches what was stored.
+          // Echo what was stored, so an invalid port visibly disappears instead
+          // of looking saved.
+          setTcpHostDraft(body.tcpHost || '')
+          setTcpPortDraft(body.tcpPort === undefined ? '' : String(body.tcpPort))
+          setHttpHostDraft(body.httpHost || '')
+          setHttpPortDraft(body.httpPort === undefined ? '' : String(body.httpPort))
           setExtraHosts(Array.isArray(body.trustedHosts)
-            ? body.trustedHosts.filter(host => host !== body.publicAddress).join('\n')
+            ? body.trustedHosts.filter(host => !derivedAuthorities(body).includes(host)).join('\n')
             : extraHosts)
           setMessage({ kind: 'ok', text: '已保存' })
         } catch (error) {
@@ -524,22 +539,23 @@ window.__ModuleLoader__.load({
         http: '所有 HTTP 代理共用 frps 的一个端口，靠域名区分服务。',
       }
 
+      /** The domain of whichever transport is on screen. */
+      const activeHost = frpKind === 'http' ? httpHostDraft : tcpHostDraft
+
       /**
-       * The URL a visitor types, derived from the transport rather than stored:
-       * TCP carries its own remote port, HTTP shares frps' vhost port. Left
-       * undefined when the pieces needed for an accurate URL are missing, so the
-       * page says so instead of printing a guess.
+       * The URL a visitor types for the selected transport, built from that
+       * transport's own host and port — the other transport's values never leak
+       * in. Left undefined while a piece is missing, so the page says so instead
+       * of printing a guess.
        *
        * The launch token is appended when there is one: without it the URL opens a
        * 401, so a copy-ready address that omits it is not actually copy-ready.
        */
       const frpAccessUrl = (() => {
-        const domain = address.trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
+        const domain = String(activeHost ?? '').trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
         if (domain === '') return undefined
-        const port = frpKind === 'http'
-          ? Number.parseInt(vhostPortDraft, 10)
-          : Number.parseInt(remotePortDraft, 10)
-        if (!Number.isInteger(port) || port <= 0) return undefined
+        const port = Number.parseInt(frpKind === 'http' ? httpPortDraft : tcpPortDraft, 10)
+        if (!Number.isInteger(port) || port <= 0 || port > 65535) return undefined
         const base = `http://${domain}:${port}/`
         const token = snapshot?.token
         return token ? `${base}?token=${encodeURIComponent(token)}` : base
@@ -570,28 +586,31 @@ window.__ModuleLoader__.load({
               transportHint[frpKind] || '',
             ),
           ),
+          // Each transport shows its own pair. Both are always stored, so filling
+          // in one leaves the other untouched — they are separate services, often
+          // under different names.
           h(Field, {
             label: '域名',
-            value: address,
-            onChange: setAddress,
-            placeholder: 'dsh.example.com',
-            hint: frpKind === 'tcp'
-              ? '访问地址为 域名:远程端口'
-              : '访问地址为 域名:frps 的 vhost 端口，多个服务靠域名区分',
+            value: activeHost,
+            onChange: value => (frpKind === 'http' ? setHttpHostDraft(value) : setTcpHostDraft(value)),
+            placeholder: frpKind === 'http' ? 'yfdsh.example.com' : 'dsh.example.com',
+            hint: frpKind === 'http'
+              ? 'frps 靠这个域名区分服务，可以和 TCP 的不同'
+              : '访问地址为 域名:远程端口，可以和 HTTP 的不同',
           }),
           frpKind === 'http'
             ? h(Field, {
                 label: 'frps 的 vhost 端口',
-                value: vhostPortDraft,
-                onChange: setVhostPortDraft,
+                value: httpPortDraft,
+                onChange: setHttpPortDraft,
                 placeholder: '9521',
                 hint: 'frps 配置里的 vhost_http_port，所有 HTTP 代理共用',
                 rows: 1,
               })
             : h(Field, {
                 label: '远程端口',
-                value: remotePortDraft,
-                onChange: setRemotePortDraft,
+                value: tcpPortDraft,
+                onChange: setTcpPortDraft,
                 placeholder: '9568',
                 hint: 'frps 上为本服务占用的端口',
                 rows: 1,
@@ -632,7 +651,9 @@ window.__ModuleLoader__.load({
        * proxy name that is not in the fence loads the page for nobody, so the
        * two lists belong side by side.
        */
-      const fenceHost = address.trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
+      // The proxy examples follow the transport on screen, so the snippet and
+      // the field above it name the same host.
+      const fenceHost = String(activeHost ?? '').trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
         || 'dsh.example.com'
 
       /** The three snippets offered behind the disclosure, built once so the
