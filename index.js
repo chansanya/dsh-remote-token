@@ -154,28 +154,45 @@ function isLocalRequest(req) {
 /**
  * Guard a route with the Harness's own browser authentication.
  *
- * `connection.requestRejection` runs the same Host/Origin fence and signed
- * cookie check the shipped `/api` uses, so a route guarded by it accepts any
- * session that could already reach the page — loopback or proxied.
+ * The fence and the signed-cookie check are what the shipped `/api` uses, so a
+ * route guarded by them accepts any session that could already reach the page —
+ * loopback or proxied.
  *
  * The Host check alone is not a reliable fence: a caller can send
  * `Host: 127.0.0.1`, and both frp transports (TCP forwarding the header, HTTP
  * rewriting it to the public domain) arrive from the loopback peer.
  *
+ * Two Harness generations, one shape:
+ *
+ *   0.2.x  `connection.requestRejection({headers})` → 401/403/undefined
+ *   0.3.x  `connection.admit({headers})` → {peer} | {rejection: 401|403|503}
+ *
+ * 0.3 renamed the call, so both are tried. Neither is faked when absent: the
+ * loopback fallback below is weaker than a session check and says so.
+ *
  * @returns undefined when the request may proceed, else the status to send.
  */
 function sessionGuard(ctx, req) {
   const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection === 'function') {
-    try {
-      return connection.requestRejection({ headers: req.headers })
-    } catch {
-      // A throwing fence must not become an open door.
-      return 403
-    }
+  if (connection === undefined) {
+    return isLocalRequest(req) ? undefined : 403
   }
-  // Without the service there is no cookie check to lean on; fall back to the
-  // loopback name, which at least keeps a proxied visitor out.
+  try {
+    // 0.3: admit() runs the source policy and then the credential verifiers.
+    if (typeof connection.admit === 'function') {
+      const admission = connection.admit({ headers: req.headers })
+      if (admission !== null && typeof admission === 'object') {
+        return 'rejection' in admission ? admission.rejection : undefined
+      }
+    }
+    // 0.2: requestRejection() returns the refusal status directly.
+    if (typeof connection.requestRejection === 'function') {
+      return connection.requestRejection({ headers: req.headers })
+    }
+  } catch {
+    // A throwing fence must not become an open door.
+    return 403
+  }
   return isLocalRequest(req) ? undefined : 403
 }
 
@@ -216,15 +233,52 @@ function localOrigin(ctx) {  const advertised = ctx.get('webApp')?.getAdvertised
  * The public URL is not built here: each transport carries its own host and
  * port, so only the page knows which one to combine.
  *
+ * Where the tokenized URL comes from differs by Harness generation:
+ *
+ *   0.2.x  `connection.authenticatedUrl(base)` returned it directly.
+ *   0.3.x  that method moved off Connection into the authentication plugin,
+ *          which publishes the URL through `webserver/entry-url`. Emitting the
+ *          event here asks every contributor to append their entry, and the one
+ *          carrying a token is ours to read — the same call the shipped
+ *          Remote-connection plugin makes.
+ *
  * @returns the token, the loopback login URL, and the listener port.
  */
 function loginLinks(ctx) {
-  const connection = ctx.get('connection')
-  if (typeof connection?.authenticatedUrl !== 'function') return undefined
   const origin = localOrigin(ctx)
   if (origin === '') return undefined
 
-  const tokenized = new URL(connection.authenticatedUrl(`${origin}/`))
+  const connection = ctx.get('connection')
+  let authenticated
+  if (typeof connection?.authenticatedUrl === 'function') {
+    // 0.2.x
+    authenticated = connection.authenticatedUrl(`${origin}/`)
+  } else {
+    // 0.3.x: ask the entry-url contributors for a token-bearing URL.
+    const webServer = ctx.get('webServer')
+    const entries = []
+    try {
+      const base = new URL(`${origin}/`)
+      ctx.emit(webServer, 'webserver/entry-url', `${origin}/`, entries)
+      const found = entries.find(entry => {
+        try {
+          const url = new URL(entry.url)
+          return url.origin === base.origin
+            && url.pathname === base.pathname
+            && url.searchParams.getAll('token').length === 1
+            && Boolean(url.searchParams.get('token'))
+        } catch {
+          return false
+        }
+      })
+      authenticated = found?.url
+    } catch {
+      authenticated = undefined
+    }
+  }
+  if (typeof authenticated !== 'string' || authenticated === '') return undefined
+
+  const tokenized = new URL(authenticated)
   return {
     token: tokenized.searchParams.get('token'),
     localUrl: tokenized.href,
