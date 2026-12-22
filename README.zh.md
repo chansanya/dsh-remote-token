@@ -84,11 +84,10 @@ dsh plugin --profile <profile> add ./dsh-remote-token
 |---|---|---|
 | `GET /dsh-remote-token/data` | DSH 会话（Host/Origin 栅栏 + 签名 cookie） | 任何已登录会话，本机或代理均可 |
 | `POST /dsh-remote-token/save` | DSH 会话 | 任何已登录会话 |
-| `POST /dsh-remote-token/reveal` | 会话 **且** 本机 Host | 仅本机 |
 | `POST /dsh-remote-token/key` | 会话 **且** 本机 Host | 仅本机 |
 | `GET /dsh-remote-token/token` | 取令牌密钥 | 任何持有密钥的人 |
 
-两个操作宿主机的路由保持仅本机，因为它们会启动进程、修改凭证 —— 远程访问者不应该能触发这两件事。其余都靠 DSH 已经签发的会话来鉴权，所以经代理访问的人仍能读到自己那条登录链接。
+仅剩的一个操作宿主机的路由保持仅本机，因为它会修改凭证 —— 远程访问者不应该能触发它。其余都靠 DSH 已经签发的会话来鉴权，所以经代理访问的人仍能读到自己那条登录链接。
 
 其他性质：
 

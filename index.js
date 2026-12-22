@@ -610,9 +610,10 @@ export function apply(ctx, config) {
     /**
      * Current link and settings, read on demand.
      *
-     * Loopback-only: the caller supplies no secret, so the fence is the peer
-     * address. A proxied public visit is refused here — that session already
-     * holds a cookie but this route deliberately stays a local surface.
+     * Session-scoped, like the shipped `/api`: any session that could open the
+     * page — local or proxied — may read the link it is already allowed to see.
+     * A peer-address check would be useless here, since a proxy forwards over
+     * loopback.
      */
     webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: DATA_ROUTE, handler: async (req, res) => {
       // Read-only: any session that can already open this page may read its own
@@ -629,10 +630,9 @@ export function apply(ctx, config) {
           // No listener bound yet; still answer so the page can explain why.
           throw new Error('Web 端口尚未绑定')
         }
-        // The key is returned in full: this route is loopback-only, and a key
-        // the operator cannot read back is a key they must reset whenever they
-        // forget it. Anyone able to call this can read the credentials file
-        // anyway.
+        // The key is returned in full: the page shows it so a forgotten key can
+        // be copied again instead of reset. A session that can reach this route
+        // is already the owner's — DSH is single-owner.
         const key = await readLookupKey(ctx)
         // One spec per transport, each from its own host and port, so the two
         // previews can differ in both fields instead of sharing one address.

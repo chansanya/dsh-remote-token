@@ -84,11 +84,10 @@ Routes are guarded at two levels, and the distinction matters behind a proxy: **
 |---|---|---|
 | `GET /dsh-remote-token/data` | DSH session (Host/Origin fence + signed cookie) | any logged-in session, local or proxied |
 | `POST /dsh-remote-token/save` | DSH session | any logged-in session |
-| `POST /dsh-remote-token/reveal` | session **and** loopback Host | the machine only |
 | `POST /dsh-remote-token/key` | session **and** loopback Host | the machine only |
 | `GET /dsh-remote-token/token` | the lookup key | anyone holding the key |
 
-The two host-side routes stay loopback-only because they launch a process and change a credential; a remote viewer has no business causing either. Everything else leans on the session DSH already issued, which is why a proxied visitor can still read their own login link.
+The one host-side route stays loopback-only because it changes a credential; a remote viewer has no business doing that. Everything else leans on the session DSH already issued, which is why a proxied visitor can still read their own login link.
 
 Other properties:
 
