@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.4
+
+### Runs on DSH 0.3
+
+DSH 0.3 refuses a plugin whose declared requirements exclude the runtime, and it
+also moved two Connection methods this plugin called:
+
+| Call | In 0.3.0-rc.4 |
+|---|---|
+| `connection.requestRejection({ headers })` | removed |
+| `connection.authenticatedUrl(base)` | moved off Connection |
+
+The route guard tries `connection.admit(request)` first — 0.3 returns `{ peer }`
+or `{ rejection: 401 | 403 | 503 }` — and keeps the old call for 0.2.x.
+
+The tokenized login URL now comes from the `webserver/entry-url` contributors on
+0.3, the same path the shipped Remote-connection plugin uses; 0.2.x keeps
+reading it from `authenticatedUrl`.
+
+`engines.dsh` states the supported range directly (`>=0.2.0-rc.1 <0.2.3-0 ||
+>=0.3.0-rc.1 <0.4.0-0`), so DSH uses that alone and ignores the older peer range.
+
 ## 1.4.3
 
 - Publishing from the tag workflow now works end to end. Two things had to line
