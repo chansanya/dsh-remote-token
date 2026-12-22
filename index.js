@@ -154,37 +154,30 @@ function isLocalRequest(req) {
 /**
  * Guard a route with the Harness's own browser authentication.
  *
- * The fence and the signed-cookie check are what the shipped `/api` uses, so a
- * route guarded by them accepts any session that could already reach the page —
- * loopback or proxied.
+ * Two Harness generations, two shapes:
  *
- * The Host check alone is not a reliable fence: a caller can send
- * `Host: 127.0.0.1`, and both frp transports (TCP forwarding the header, HTTP
- * rewriting it to the public domain) arrive from the loopback peer.
+ *   0.2.x  routes carry no admission of their own, so the handler calls
+ *          `connection.requestRejection({headers})` → 401/403/undefined.
+ *   0.3.x  WebServer routes default to `auth: 'required'`: it runs the Host/Origin
+ *          fence and the credential verifier itself, and hands the admitted Peer
+ *          to the handler as a third argument. The upgrade guide says to consume
+ *          that Peer and not authenticate again — a second `connection.admit()`
+ *          carrying only the headers is refused, which is what turned this page
+ *          into 403 after the 0.3 upgrade.
  *
- * Two Harness generations, one shape:
- *
- *   0.2.x  `connection.requestRejection({headers})` → 401/403/undefined
- *   0.3.x  `connection.admit({headers})` → {peer} | {rejection: 401|403|503}
- *
- * 0.3 renamed the call, so both are tried. Neither is faked when absent: the
- * loopback fallback below is weaker than a session check and says so.
+ * So: a Peer means the request was already admitted. Otherwise fall back to the
+ * 0.2 check. The Host check alone is not a reliable fence — a caller can send
+ * `Host: 127.0.0.1`, and both frp transports arrive from the loopback peer.
  *
  * @returns undefined when the request may proceed, else the status to send.
  */
-function sessionGuard(ctx, req) {
+function sessionGuard(ctx, req, peer) {
+  if (peer !== undefined) return undefined
   const connection = ctx.get('connection')
   if (connection === undefined) {
     return isLocalRequest(req) ? undefined : 403
   }
   try {
-    // 0.3: admit() runs the source policy and then the credential verifiers.
-    if (typeof connection.admit === 'function') {
-      const admission = connection.admit({ headers: req.headers })
-      if (admission !== null && typeof admission === 'object') {
-        return 'rejection' in admission ? admission.rejection : undefined
-      }
-    }
     // 0.2: requestRejection() returns the refusal status directly.
     if (typeof connection.requestRejection === 'function') {
       return connection.requestRejection({ headers: req.headers })
@@ -201,8 +194,8 @@ function sessionGuard(ctx, req) {
  * credential. These must stay reachable only from the machine, on top of the
  * session check, because the action has effects a remote viewer must not cause.
  */
-function localGuard(ctx, req) {
-  const session = sessionGuard(ctx, req)
+function localGuard(ctx, req, peer) {
+  const session = sessionGuard(ctx, req, peer)
   if (session !== undefined) return session
   return isLocalRequest(req) ? undefined : 403
 }
@@ -615,10 +608,10 @@ export function apply(ctx, config) {
      * A peer-address check would be useless here, since a proxy forwards over
      * loopback.
      */
-    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: DATA_ROUTE, handler: async (req, res) => {
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: DATA_ROUTE, handler: async (req, res, peer) => {
       // Read-only: any session that can already open this page may read its own
       // login link, including a proxied visitor.
-      const rejected = sessionGuard(ctx, req)
+      const rejected = sessionGuard(ctx, req, peer)
       if (rejected !== undefined) {
         replyJson(res, rejected, { ok: false, message: '请先登录' })
         return
@@ -669,12 +662,12 @@ export function apply(ctx, config) {
       }
     } }), 'dsh-remote-token: data route')
 
-    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: SAVE_ROUTE, handler: async (req, res) => {
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: SAVE_ROUTE, handler: async (req, res, peer) => {
       // Session-scoped: this writes the profile's trust fence. Without a check
       // any request that could reach the port — including one a proxy forwards,
       // where the peer looks like loopback — could add its own authority to
       // `trustedHosts` and defeat the Host/Origin fence it is meant to uphold.
-      const rejected = sessionGuard(ctx, req)
+      const rejected = sessionGuard(ctx, req, peer)
       if (rejected !== undefined) {
         replyJson(res, rejected, { ok: false, message: '请先登录' })
         return
@@ -693,8 +686,8 @@ export function apply(ctx, config) {
      * Set or clear the lookup key. Loopback-only: this is the host owner
      * configuring their own key, never a remote action.
      */
-    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: KEY_ROUTE, handler: async (req, res) => {
-      const rejected = localGuard(ctx, req)
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: KEY_ROUTE, handler: async (req, res, peer) => {
+      const rejected = localGuard(ctx, req, peer)
       if (rejected !== undefined) {
         replyJson(res, rejected, { ok: false, message: '仅允许本机设置密钥' })
         return
@@ -717,7 +710,9 @@ export function apply(ctx, config) {
      * can recover the token after an unattended restart. The key is the whole
      * fence, so it is compared in constant time and never echoed back.
      */
-    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: LOOKUP_ROUTE, handler: async (req, res) => {
+    // Anonymous on 0.3: the key in the request is the whole fence, so the route
+    // must be reachable without a session. Connection's source check still runs.
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: LOOKUP_ROUTE, auth: 'anonymous', handler: async (req, res) => {
       const expected = await readLookupKey(ctx)
       if (expected === undefined) {
         replyJson(res, 404, { ok: false, message: '未设置密钥' })

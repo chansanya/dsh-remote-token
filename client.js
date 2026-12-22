@@ -396,8 +396,15 @@ window.__ModuleLoader__.load({
        * (convenient). The link carries the key in the query, so it lands in
        * history and access logs — the page says so next to it.
        */
-      const keyOrigin = (snapshot?.remoteUrl || snapshot?.localUrl || '')
-        .replace(/\/?\?.*$/u, '') || 'http://127.0.0.1:3080'
+      // The verify link is opened from wherever this page is being read, so it
+      // has to point at the public address, not at loopback. `remoteUrl` went
+      // away with the per-transport hosts; `publicUrl` is the derived one for
+      // the active transport. Fall back to the local login URL when no public
+      // address is configured yet.
+      const publicOrigin = snapshot?.publicUrl?.[snapshot?.frpKind === 'http' ? 'http' : 'tcp']
+      const keyOrigin = String(publicOrigin || snapshot?.localUrl || '')
+        .replace(/\/?\?.*$/u, '')
+        .replace(/\/+$/u, '') || 'http://127.0.0.1:3080'
       const keyCurl = `curl -H "X-Remote-Key: ${keyDraft}" ${keyOrigin}/dsh-remote-token/token`
       const keyLink = `${keyOrigin}/dsh-remote-token/token?key=${encodeURIComponent(keyDraft)}`
 
@@ -464,8 +471,12 @@ window.__ModuleLoader__.load({
         .drt-ok { color: var(--dsw-alias-state-success-primary); font-size: 12px; }
         .drt-err { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
         .drt-empty { color: var(--dsw-alias-state-warn-primary); font-size: 12px; }
-        .drt-secret { display: flex; align-items: center; gap: 6px; background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 5px 8px; }
-        .drt-secret-value { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--dsw-alias-label-secondary); font: 12px/18px var(--ds-font-family-code); letter-spacing: 0.04em; }
+        .drt-title { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; line-height: 18px; }
+        .drt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .drt-badge { flex: none; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px; padding: 1px 8px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
+        .drt-badge[data-on='true'] { color: var(--dsw-alias-state-success-primary); border-color: currentColor; }
+        .drt-keyrow { display: flex; align-items: center; gap: 4px; background: var(--dsw-alias-bg-layer-2); border-radius: 8px; padding: 10px 12px; }
+        .drt-secret-value { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--dsw-alias-label-secondary); font: 13px/20px var(--ds-font-family-code); letter-spacing: 0.06em; }
         .drt-icon-btn { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; cursor: pointer; border: 0.5px solid transparent; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-tertiary); }
         .drt-icon-btn:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l1); }
         .drt-icon-btn:focus-visible { outline: 1px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
@@ -480,19 +491,24 @@ window.__ModuleLoader__.load({
       /** Just the key that guards the lookup route; the login URL lives on the
        *  frp tab, beside the fields that produce it. */
       const tokenTab = [
+        // Card 1 — the key itself: show it, copy it, replace it.
         h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, '远程取令牌密钥'),
+          h('div', { className: 'drt-head' },
+            h('div', { className: 'drt-title' }, '远程取令牌密钥'),
+            h('span', { className: 'drt-badge', 'data-on': String(keyConfigured) },
+              keyConfigured ? '已设置' : '未设置'),
+          ),
           // Two shapes: a stored key reads as a masked value with icon actions,
           // an absent one reads as a form. Editing a stored key means going
           // through 更换, which avoids an accidental overwrite from a stray save.
           keyConfigured && !keyEditing
-            ? h('div', { className: 'drt-secret' },
+            ? h('div', { className: 'drt-keyrow' },
                 h('code', { className: 'drt-secret-value' }, maskSecret(keyDraft)),
                 h(IconButton, { title: '复制', kind: 'copy', onClick: () => copySilent(keyDraft) }),
                 h(IconButton, { title: '更换', kind: 'edit', onClick: () => setKeyEditing(true) }),
                 h(IconButton, { title: '删除', kind: 'delete', onClick: deleteKey }),
               )
-            : h('div', null,
+            : h('div', { className: 'drt-field' },
                 h(Field, {
                   value: keyDraft,
                   onChange: setKeyDraft,
@@ -500,7 +516,6 @@ window.__ModuleLoader__.load({
                 }),
                 h('div', { className: 'drt-actions' },
                   h('button', { type: 'button', className: 'drt-btn', onClick: generateKey }, '随机生成'),
-                  h(CopyButton, { text: keyDraft }),
                   h('button', {
                     type: 'button',
                     className: 'drt-btn',
@@ -519,26 +534,34 @@ window.__ModuleLoader__.load({
           keyMessage
             ? h('div', { className: keyMessage.kind === 'ok' ? 'drt-ok' : 'drt-err' }, keyMessage.text)
             : null,
-          keyConfigured
-            ? h('div', { className: 'drt-field' },
-                h('div', { className: 'drt-tabs' },
-                  verifyTabs.map(t => h('button', {
-                    key: t.id,
-                    type: 'button',
-                    className: 'drt-tab',
-                    'data-active': String(verifyTab === t.id),
-                    onClick: () => setVerifyTab(t.id),
-                  }, t.label)),
-                ),
-                h('div', { className: 'drt-value' },
-                  h('code', { className: 'drt-code' }, verifyTab === 'browser' ? keyLink : keyCurl),
-                  h(CopyButton, { text: verifyTab === 'browser' ? keyLink : keyCurl }),
-                ),
-              )
-            : h('div', { className: 'drt-hint' },
-                '设置后，机器重启也能从外部取回当前登录地址',
-              ),
+          h('div', { className: 'drt-hint' }, '重启后凭它从外部取回当前登录地址'),
         ),
+
+        // Card 2 — how to use the key. Apart from the key row: the two answer
+        // different questions and used to be stacked into one block.
+        keyConfigured
+          ? h('div', { className: 'drt-card' },
+              h('div', { className: 'drt-title' }, '验证'),
+              h('div', { className: 'drt-tabs' },
+                verifyTabs.map(t => h('button', {
+                  key: t.id,
+                  type: 'button',
+                  className: 'drt-tab',
+                  'data-active': String(verifyTab === t.id),
+                  onClick: () => setVerifyTab(t.id),
+                }, t.label)),
+              ),
+              h('div', { className: 'drt-value' },
+                h('code', { className: 'drt-code' }, verifyTab === 'browser' ? keyLink : keyCurl),
+                h(CopyButton, { text: verifyTab === 'browser' ? keyLink : keyCurl }),
+              ),
+              h('div', { className: 'drt-hint' },
+                verifyTab === 'browser'
+                  ? '在浏览器打开，直接跳到登录地址'
+                  : '用请求头传密钥，返回当前登录地址',
+              ),
+            )
+          : null,
       ]
 
       const transportTabs = [

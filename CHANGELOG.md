@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.5
+
+### The token tab is split into two cards
+
+The key and the ways to use it sat in one block — masked value, icon actions,
+verification tabs and the code field all stacked together. They are now two
+cards: the key (with a 已设置 / 未设置 badge) and, below it, a 验证 card holding
+the two tabs and the code field.
+
+The verification link also pointed at `127.0.0.1`. It was built from `remoteUrl`,
+which disappeared when each transport got its own host in 1.4.0. It now uses the
+public URL of the active transport and falls back to the local URL when no
+public address is configured.
+
+### The page works on DSH 0.3 again
+
+The 1.4.4 guard called `connection.admit()` a second time with only the headers.
+On 0.3 a WebServer route already admits the request — `auth` defaults to
+`required` — and hands the admitted Peer to the handler as its third argument.
+The upgrade guide says to consume that Peer and not authenticate again: the
+second admit was refused, so every route answered 403.
+
+The handlers now take that Peer. The key lookup route, guarded by the key itself,
+declares `auth: 'anonymous'` so it stays reachable without a session. 0.2.x keeps
+the `requestRejection` path it has always used.
+
 ## 1.4.4
 
 ### Runs on DSH 0.3
