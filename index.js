@@ -371,6 +371,8 @@ function currentSettings(ctx) {
 
   return {
     frpKind,
+    tcpEnabled: token.tcpEnabled === true,
+    httpEnabled: token.httpEnabled === true,
     tcpHost: String(token.tcpHost ?? (frpKind === 'tcp' ? legacyHost : '')).trim(),
     tcpPort: Number.isInteger(token.tcpPort)
       ? token.tcpPort
@@ -589,18 +591,17 @@ export function apply(ctx, config) {
     const tcpPort = normalizePort(body?.tcpPort)
     const httpHost = normalizeHost(body?.httpHost)
     const httpPort = normalizePort(body?.httpPort)
-    const tcpConfigured = tcpHost !== '' && tcpPort !== undefined
-    const httpConfigured = httpHost !== ''
+    const tcpEnabled = body?.tcpEnabled === true
+    const httpEnabled = body?.httpEnabled === true
     const requestedKind = body?.frpKind === 'http' ? 'http' : body?.frpKind === 'tcp' ? 'tcp' : undefined
-    const frpKind = requestedKind ?? (tcpConfigured ? 'tcp' : httpConfigured ? 'http' : 'tcp')
+    const frpKind = requestedKind ?? (tcpEnabled ? 'tcp' : httpEnabled ? 'http' : 'tcp')
 
-    // The fence compares against the request authority, so the host-with-port
-    // form is what matters. Every configured transport contributes its own
-    // authority, so switching the selected one never revokes access over the
-    // other.
+    // Only enabled transports contribute their authority to `trustedHosts`,
+    // so disabling one closes access over it while keeping the typed host/port
+    // saved for when the user turns it back on.
     const derivedHosts = []
-    if (tcpHost !== '' ) derivedHosts.push(tcpPort !== undefined ? `${tcpHost}:${tcpPort}` : tcpHost)
-    if (httpHost !== '') derivedHosts.push(httpPort !== undefined ? `${httpHost}:${httpPort}` : httpHost)
+    if (tcpEnabled && tcpHost !== '') derivedHosts.push(tcpPort !== undefined ? `${tcpHost}:${tcpPort}` : tcpHost)
+    if (httpEnabled && httpHost !== '') derivedHosts.push(httpPort !== undefined ? `${httpHost}:${httpPort}` : httpHost)
     const trustedHosts = [...new Set([...derivedHosts, ...typed])]
 
     // Replace the whole config instead of spreading `current` and blanking a
@@ -609,6 +610,8 @@ export function apply(ctx, config) {
     // to shadow the per-transport ones on the next read.
     await editor.edit(tokenEntry, () => ({
       frpKind,
+      tcpEnabled,
+      httpEnabled,
       ...(tcpHost !== '' ? { tcpHost } : {}),
       ...(tcpPort !== undefined ? { tcpPort } : {}),
       ...(httpHost !== '' ? { httpHost } : {}),
@@ -616,9 +619,11 @@ export function apply(ctx, config) {
     }))
     await editor.edit(connectionEntry, current => ({ ...current, trustedHosts }))
     await remount()
-    void trace(`saved kind=${frpKind} tcp=${tcpHost}:${tcpPort ?? '-'} http=${httpHost}:${httpPort ?? '-'} trusted=${trustedHosts.join(',') || 'none'}`)
+    void trace(`saved kind=${frpKind} tcp=${tcpEnabled ? 'on' : 'off'}:${tcpHost}:${tcpPort ?? '-'} http=${httpEnabled ? 'on' : 'off'}:${httpHost}:${httpPort ?? '-'} trusted=${trustedHosts.join(',') || 'none'}`)
     return {
       frpKind,
+      tcpEnabled,
+      httpEnabled,
       tcpHost,
       tcpPort,
       httpHost,
@@ -796,11 +801,17 @@ export function apply(ctx, config) {
         // carrying the header gets the payload.
         const wantsJson = String(req.headers.accept ?? '').includes('application/json')
           || fromHeader !== undefined
-        // The active transport decides the address: TCP carries its own port,
-        // HTTP the frps vhost port.
-        const active = settings.frpKind === 'http'
+        // Only enabled transports produce the remote lookup URL; if both are
+        // off, fall back to the local origin so lookups still succeed safely.
+        const tcpUrl = settings.tcpEnabled
+          ? publicUrlFor({ kind: 'tcp', domain: settings.tcpHost, remotePort: settings.tcpPort })
+          : undefined
+        const httpUrl = settings.httpEnabled
           ? publicUrlFor({ kind: 'http', domain: settings.httpHost, vhostPort: settings.httpPort })
-          : publicUrlFor({ kind: 'tcp', domain: settings.tcpHost, remotePort: settings.tcpPort })
+          : undefined
+        const active = settings.frpKind === 'http'
+          ? (httpUrl ?? tcpUrl)
+          : (tcpUrl ?? httpUrl)
         const base = active ?? `${links.origin}/`
         const tokenParam = encodeURIComponent(links.token ?? '')
         const target = `${base}${base.includes('?') ? '&' : '?'}token=${tokenParam}`

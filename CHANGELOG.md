@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.1
+
+### Explicit opt-in toggles for TCP and HTTP proxies
+
+Filling in a host and port no longer enables a transport automatically. Both
+**TCP 代理** and **HTTP 代理** now carry explicit `tcpEnabled` / `httpEnabled`
+flags that default to `false`, controlled by a clickable switch in the top-right
+corner of each card (click **保存** to apply).
+
+- Disabled transports are excluded from `trustedHosts`, omitted from the
+  **访问链接** list, and skipped by `/dsh-remote-token/token`, while keeping
+  their saved host and port values intact.
+
+### Live `frpc` preview
+
+The `frpc 配置` preview inside both proxy cards now updates live from the
+current form inputs instead of waiting for a round-trip save, fixing the case
+where **访问地址** showed the new host/port while the `frpc` snippet still
+showed `# 请先填写域名`.
+
 ## 1.5.0
 
 ### Same-origin browser jump route (`/dsh-remote-token/enter`)

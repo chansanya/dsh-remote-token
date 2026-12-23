@@ -212,8 +212,8 @@ window.__ModuleLoader__.load({
         if (!host) return undefined
         return Number.isInteger(port) ? `${host}:${port}` : host
       }
-      const tcp = authority(snapshot.tcpHost, snapshot.tcpPort)
-      const http = authority(snapshot.httpHost, snapshot.httpPort)
+      const tcp = snapshot.tcpEnabled === true ? authority(snapshot.tcpHost, snapshot.tcpPort) : undefined
+      const http = snapshot.httpEnabled === true ? authority(snapshot.httpHost, snapshot.httpPort) : undefined
       if (tcp) out.push(tcp)
       if (http) out.push(http)
       return out
@@ -229,8 +229,11 @@ window.__ModuleLoader__.load({
       const [message, setMessage] = useState(undefined)
       // Which frp transport is marked primary in config for legacy callers.
       const [frpKind, setFrpKind] = useState('tcp')
-      // Each transport owns its domain and port. They are separate services, so
-      // both cards stay visible side by side (stacked) without overwriting each other.
+      // Each transport owns its domain, port, and explicit enabled switch
+      // (off by default — the user turns each one on manually).
+      const [tcpEnabled, setTcpEnabled] = useState(false)
+      const [httpEnabled, setHttpEnabled] = useState(false)
+      const [frpSeeded, setFrpSeeded] = useState(false)
       const [tcpHostDraft, setTcpHostDraft] = useState('')
       const [tcpPortDraft, setTcpPortDraft] = useState('')
       const [httpHostDraft, setHttpHostDraft] = useState('')
@@ -259,6 +262,11 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (snapshot === undefined) return
         setFrpKind(snapshot.frpKind === 'http' ? 'http' : 'tcp')
+        if (!frpSeeded) {
+          setTcpEnabled(snapshot.tcpEnabled === true)
+          setHttpEnabled(snapshot.httpEnabled === true)
+          setFrpSeeded(true)
+        }
         // Each transport seeds from its own stored pair, so switching tabs shows
         // that transport's values instead of carrying the other one over.
         setTcpHostDraft(previous => previous === '' ? (snapshot.tcpHost || '') : previous)
@@ -306,9 +314,11 @@ window.__ModuleLoader__.load({
           const nextHttpPort = portOrUndefined(httpPortDraft)
           const tcpReady = nextTcpHost !== '' && nextTcpPort !== undefined
           const httpReady = nextHttpHost !== ''
-          const nextKind = tcpReady && !httpReady ? 'tcp' : httpReady && !tcpReady ? 'http' : frpKind
+          const nextKind = tcpEnabled && !httpEnabled ? 'tcp' : httpEnabled && !tcpEnabled ? 'http' : (tcpReady && !httpReady ? 'tcp' : httpReady && !tcpReady ? 'http' : frpKind)
           const payload = {
             frpKind: nextKind,
+            tcpEnabled,
+            httpEnabled,
             tcpHost: nextTcpHost,
             tcpPort: nextTcpPort,
             httpHost: nextHttpHost,
@@ -325,6 +335,8 @@ window.__ModuleLoader__.load({
           if (!body.ok) throw new Error(body.message || '保存失败')
           // Echo what was stored, so an invalid port visibly disappears instead
           // of looking saved.
+          setTcpEnabled(body.tcpEnabled === true)
+          setHttpEnabled(body.httpEnabled === true)
           setTcpHostDraft(body.tcpHost || '')
           setTcpPortDraft(body.tcpPort === undefined ? '' : String(body.tcpPort))
           setHttpHostDraft(body.httpHost || '')
@@ -403,8 +415,39 @@ window.__ModuleLoader__.load({
       const tcpPortNum = parsePort(tcpPortDraft)
       const httpHostClean = cleanHost(httpHostDraft)
       const httpPortNum = parsePort(httpPortDraft)
-      const tcpEnabled = tcpHostClean !== '' && tcpPortNum !== undefined
-      const httpEnabled = httpHostClean !== ''
+      const tcpConfigured = tcpHostClean !== '' && tcpPortNum !== undefined
+      const httpConfigured = httpHostClean !== ''
+      const localPort = snapshot?.localPort
+
+      // Live frpc stanza preview derived straight from the current form values
+      // so editing host/port updates immediately instead of waiting for save.
+      const tcpFrpcPreview = !Number.isInteger(localPort)
+        ? '# 尚未取到本地监听端口，无法生成配置'
+        : tcpHostClean === ''
+          ? '# 请先填写域名，例如 dsh.example.com'
+          : tcpPortNum === undefined
+            ? '# TCP 模式需要远程端口，例如 9568'
+            : [
+                '[[proxies]]',
+                'name = "dsh-web"',
+                'type = "tcp"',
+                'localIP = "127.0.0.1"',
+                `localPort = ${localPort}`,
+                `remotePort = ${tcpPortNum}`,
+              ].join('\n')
+
+      const httpFrpcPreview = !Number.isInteger(localPort)
+        ? '# 尚未取到本地监听端口，无法生成配置'
+        : httpHostClean === ''
+          ? '# 请先填写域名，例如 dsh.example.com'
+          : [
+              '[[proxies]]',
+              'name = "dsh-web-http"',
+              'type = "http"',
+              'localIP = "127.0.0.1"',
+              `localPort = ${localPort}`,
+              `customDomains = ["${httpHostClean}"]`,
+            ].join('\n')
 
       /**
        * Build the unified list of every reachable URL for this instance:
@@ -424,9 +467,12 @@ window.__ModuleLoader__.load({
           entries.push({ label, base, url, tagKind })
         }
 
-        const tcpBase = snapshot?.publicUrl?.tcp || (tcpEnabled ? `http://${tcpHostClean}:${tcpPortNum}` : '')
-        const httpBase = snapshot?.publicUrl?.http
-          || (httpHostClean !== '' ? (httpPortNum !== undefined ? `http://${httpHostClean}:${httpPortNum}` : `http://${httpHostClean}`) : '')
+        const tcpBase = tcpEnabled && tcpConfigured
+          ? `http://${tcpHostClean}:${tcpPortNum}`
+          : ''
+        const httpBase = httpEnabled && httpConfigured
+          ? (httpPortNum !== undefined ? `http://${httpHostClean}:${httpPortNum}` : `http://${httpHostClean}`)
+          : ''
         if (tcpBase) pushEntry('FRP · TCP', tcpBase, 'frp')
         if (httpBase) pushEntry('FRP · HTTP', httpBase, 'frp')
 
@@ -528,6 +574,11 @@ window.__ModuleLoader__.load({
         .drt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .drt-badge { flex: none; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px; padding: 1px 8px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
         .drt-badge[data-on='true'] { color: var(--dsw-alias-state-success-primary); border-color: currentColor; }
+        .drt-switch { flex: none; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px; padding: 2px 9px 2px 4px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; transition: all 140ms ease; }
+        .drt-switch:hover { border-color: var(--dsw-alias-border-l3); color: var(--dsw-alias-label-primary); }
+        .drt-switch[data-on='true'] { color: var(--dsw-alias-state-success-primary); border-color: currentColor; background: transparent; }
+        .drt-switch-dot { width: 12px; height: 12px; border-radius: 999px; background: var(--dsw-alias-label-tertiary); opacity: 0.6; transition: all 140ms ease; }
+        .drt-switch[data-on='true'] .drt-switch-dot { background: var(--dsw-alias-state-success-primary); opacity: 1; }
         .drt-link-list { display: flex; flex-direction: column; gap: 8px; }
         .drt-link-item { display: flex; flex-direction: column; gap: 4px; }
         .drt-link-meta { display: flex; align-items: center; gap: 6px; }
@@ -624,7 +675,7 @@ window.__ModuleLoader__.load({
       ]
 
       const token = snapshot?.token
-      const tcpAccessUrl = tcpEnabled
+      const tcpAccessUrl = tcpConfigured
         ? `${`http://${tcpHostClean}:${tcpPortNum}/`}${token ? `?token=${encodeURIComponent(token)}` : ''}`
         : undefined
       const httpAccessUrl = httpHostClean !== '' && httpPortNum !== undefined
@@ -632,14 +683,23 @@ window.__ModuleLoader__.load({
         : undefined
 
       const frpTab = [
-        // Card 1 — TCP proxy (enabled automatically when domain + remotePort are filled).
+        // Card 1 — TCP proxy (explicitly toggled by user, default off).
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-head' },
             h('div', { className: 'drt-title' }, 'TCP 代理'),
-            h('span', { className: 'drt-badge', 'data-on': String(tcpEnabled) },
-              tcpEnabled ? '已启用' : '未启用'),
+            h('button', {
+              type: 'button',
+              role: 'switch',
+              'aria-checked': String(tcpEnabled),
+              className: 'drt-switch',
+              'data-on': String(tcpEnabled),
+              onClick: () => setTcpEnabled(prev => !prev),
+            },
+              h('span', { className: 'drt-switch-dot' }),
+              h('span', null, tcpEnabled ? '已启用' : '未启用'),
+            ),
           ),
-          h('div', { className: 'drt-hint' }, 'frps 给本服务单独占用一个端口，访问地址带那个端口。'),
+          h('div', { className: 'drt-hint' }, 'frps 给本服务单独占用一个端口，访问地址带那个端口。默认关闭，点击右上角启用后点「保存」生效。'),
           h(Field, {
             label: '域名',
             value: tcpHostDraft,
@@ -662,27 +722,36 @@ window.__ModuleLoader__.load({
                   h('code', { className: 'drt-code' }, tcpAccessUrl),
                   h(CopyButton, { text: tcpAccessUrl }),
                 )
-              : h('div', { className: 'drt-hint' }, '填写域名和远程端口后自动启用并生成'),
+              : h('div', { className: 'drt-hint' }, '填写域名和远程端口后生成'),
           ),
           h('div', { className: 'drt-field' },
             h('div', { className: 'drt-label' }, 'frpc 配置'),
             snapshot
-              ? h('pre', { className: 'drt-block' }, frpc.tcp || '（暂无）')
+              ? h('pre', { className: 'drt-block' }, tcpFrpcPreview)
               : h('div', { className: 'drt-hint' }, '等待端口…'),
-            frpc.tcp
-              ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc.tcp }))
+            tcpConfigured
+              ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: tcpFrpcPreview }))
               : null,
           ),
         ),
 
-        // Card 2 — HTTP proxy (enabled automatically when domain is filled).
+        // Card 2 — HTTP proxy (explicitly toggled by user, default off).
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-head' },
             h('div', { className: 'drt-title' }, 'HTTP 代理'),
-            h('span', { className: 'drt-badge', 'data-on': String(httpEnabled) },
-              httpEnabled ? '已启用' : '未启用'),
+            h('button', {
+              type: 'button',
+              role: 'switch',
+              'aria-checked': String(httpEnabled),
+              className: 'drt-switch',
+              'data-on': String(httpEnabled),
+              onClick: () => setHttpEnabled(prev => !prev),
+            },
+              h('span', { className: 'drt-switch-dot' }),
+              h('span', null, httpEnabled ? '已启用' : '未启用'),
+            ),
           ),
-          h('div', { className: 'drt-hint' }, '所有 HTTP 代理共用 frps 的一个端口，靠域名区分服务。'),
+          h('div', { className: 'drt-hint' }, '所有 HTTP 代理共用 frps 的一个端口，靠域名区分服务。默认关闭，点击右上角启用后点「保存」生效。'),
           h(Field, {
             label: '域名',
             value: httpHostDraft,
@@ -710,10 +779,10 @@ window.__ModuleLoader__.load({
           h('div', { className: 'drt-field' },
             h('div', { className: 'drt-label' }, 'frpc 配置'),
             snapshot
-              ? h('pre', { className: 'drt-block' }, frpc.http || '（暂无）')
+              ? h('pre', { className: 'drt-block' }, httpFrpcPreview)
               : h('div', { className: 'drt-hint' }, '等待端口…'),
-            frpc.http
-              ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc.http }))
+            httpConfigured
+              ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: httpFrpcPreview }))
               : null,
           ),
         ),
