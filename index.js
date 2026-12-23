@@ -13,17 +13,16 @@
  * that has been open since before this plugin existed (an Electron window may
  * never reload its document).
  *
- * Route guards are not uniform, deliberately:
- *
- *   data   — session; read-only, so any logged-in session may read its own link
- *   save   — session; it writes the trust fence, so an anonymous caller must not
- *   key    — session + loopback; changes a credential held on this machine
+ * Every settings route is session-scoped: data, save and key all lean on the
+ * session DSH already issued (Host/Origin fence + signed cookie), so a proxied
+ * visitor who logged in can read the link and set the key. `key` used to be
+ * loopback-only, which blocked exactly that: a remote operator behind a proxy
+ * could read the key from `data` but was refused when saving it.
  *
  * A peer-address check alone is never sufficient: a reverse proxy forwards over
  * loopback, so a proxied visitor arrives from 127.0.0.1, and a `Host` header can
- * be forged. `sessionGuard` therefore defers to the Harness's own sweep
- * (`connection.requestRejection`) — the same fence and signed-cookie check the
- * shipped `/api` uses — and `localGuard` adds the loopback name on top.
+ * be forged. `sessionGuard` therefore defers to the Harness's own check — on
+ * 0.3 the Peer WebServer already admitted, on 0.2 `connection.requestRejection`.
  *
  * `GET /dsh-remote-token/token` is the exception: it is reachable by anyone
  * holding the lookup key, which is its whole purpose.
@@ -186,17 +185,6 @@ function sessionGuard(ctx, req, peer) {
     // A throwing fence must not become an open door.
     return 403
   }
-  return isLocalRequest(req) ? undefined : 403
-}
-
-/**
- * Guard a route that acts on the host itself: launching a process, changing a
- * credential. These must stay reachable only from the machine, on top of the
- * session check, because the action has effects a remote viewer must not cause.
- */
-function localGuard(ctx, req, peer) {
-  const session = sessionGuard(ctx, req, peer)
-  if (session !== undefined) return session
   return isLocalRequest(req) ? undefined : 403
 }
 
@@ -683,13 +671,15 @@ export function apply(ctx, config) {
     } }), 'dsh-remote-token: save route')
 
     /**
-     * Set or clear the lookup key. Loopback-only: this is the host owner
-     * configuring their own key, never a remote action.
+     * Set or clear the lookup key. Session-scoped like the other routes: a
+     * signed-in owner behind a proxy has to be able to set it — `data` already
+     * hands that same session the key, so a loopback-only gate only blocked
+     * the operator, not an attacker.
      */
     webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: KEY_ROUTE, handler: async (req, res, peer) => {
-      const rejected = localGuard(ctx, req, peer)
+      const rejected = sessionGuard(ctx, req, peer)
       if (rejected !== undefined) {
-        replyJson(res, rejected, { ok: false, message: '仅允许本机设置密钥' })
+        replyJson(res, rejected, { ok: false, message: '请先登录' })
         return
       }
       try {

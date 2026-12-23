@@ -78,16 +78,16 @@ dsh plugin --profile <profile> add ./dsh-remote-token
 
 ## 安全
 
-路由分两级守卫。这个区分在反向代理后面很关键：**代理是通过 loopback 转发的，所以每个请求的对端地址都是 `127.0.0.1`。** 光靠对端地址或 `Host` 头都不可靠 —— `Host` 是可以伪造的。
+守卫在反向代理后面很关键：**代理是通过 loopback 转发的，所以每个请求的对端地址都是 `127.0.0.1`。** 光靠对端地址或 `Host` 头都不可靠 —— `Host` 是可以伪造的。所以设置类路由靠 DSH 会话来鉴权，取令牌路由靠密钥。
 
 | 路由 | 守卫 | 谁能访问 |
 |---|---|---|
 | `GET /dsh-remote-token/data` | DSH 会话（Host/Origin 栅栏 + 签名 cookie） | 任何已登录会话，本机或代理均可 |
 | `POST /dsh-remote-token/save` | DSH 会话 | 任何已登录会话 |
-| `POST /dsh-remote-token/key` | 会话 **且** 本机 Host | 仅本机 |
+| `POST /dsh-remote-token/key` | DSH 会话 | 任何已登录会话 |
 | `GET /dsh-remote-token/token` | 取令牌密钥 | 任何持有密钥的人 |
 
-仅剩的一个操作宿主机的路由保持仅本机，因为它会修改凭证 —— 远程访问者不应该能触发它。其余都靠 DSH 已经签发的会话来鉴权，所以经代理访问的人仍能读到自己那条登录链接。
+三个设置类路由都按会话鉴权。`key` 以前还要求本机 Host，结果只挡住了经代理访问的运维 —— `data` 本来就会把同一个密钥返回给那个会话。
 
 其他性质：
 

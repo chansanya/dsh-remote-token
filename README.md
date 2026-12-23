@@ -78,16 +78,18 @@ The second path is what makes the desktop app usable: without it the page would 
 
 ## Security
 
-Routes are guarded at two levels, and the distinction matters behind a proxy: **a reverse proxy forwards over loopback, so every request arrives from `127.0.0.1`.** Neither the peer address nor the `Host` header is a reliable fence on its own — `Host` can be forged.
+The guard matters behind a proxy: **a reverse proxy forwards over loopback, so every request arrives from `127.0.0.1`.** Neither the peer address nor the `Host` header is a reliable fence on its own — `Host` can be forged. So the settings routes lean on the DSH session, and the lookup route on the key.
 
 | Route | Guard | Reachable from |
 |---|---|---|
 | `GET /dsh-remote-token/data` | DSH session (Host/Origin fence + signed cookie) | any logged-in session, local or proxied |
 | `POST /dsh-remote-token/save` | DSH session | any logged-in session |
-| `POST /dsh-remote-token/key` | session **and** loopback Host | the machine only |
+| `POST /dsh-remote-token/key` | DSH session | any logged-in session |
 | `GET /dsh-remote-token/token` | the lookup key | anyone holding the key |
 
-The one host-side route stays loopback-only because it changes a credential; a remote viewer has no business doing that. Everything else leans on the session DSH already issued, which is why a proxied visitor can still read their own login link.
+All three settings routes are session-scoped. `key` used to require a loopback
+Host as well, which blocked a remote operator behind a proxy even though `data`
+already returns that key to the same session.
 
 Other properties:
 

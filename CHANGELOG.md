@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.6
+
+### The key can be set through a proxy
+
+`POST /dsh-remote-token/key` required the session **and** a loopback Host, so an
+operator reaching DSH only through a proxy (frp, a reverse proxy) got
+`仅允许本机设置密钥` when saving — while `data` already returns the same key to
+that session. The route is now session-scoped like `data` and `save`;
+`localGuard` is gone.
+
 ## 1.4.5
 
 ### The token tab is split into two cards
