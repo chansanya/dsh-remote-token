@@ -36,7 +36,9 @@ export const name = 'dsh-remote-token'
 
 import { appendFile } from 'node:fs/promises'
 import { timingSafeEqual } from 'node:crypto'
-import { homedir } from 'node:os'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { homedir, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 
 /** Global the Client half reads. */
@@ -64,8 +66,16 @@ const DATA_ROUTE = '/dsh-remote-token/data'
  */
 const LOOKUP_ROUTE = '/dsh-remote-token/token'
 
-/** Set or clear the lookup key; loopback only. */
+/** Set or clear the lookup key; session-scoped. */
 const KEY_ROUTE = '/dsh-remote-token/key'
+
+/**
+ * Browser landing route that exchanges `?token=` against the local DSH listener
+ * and responds with `200 OK` + passthrough `Set-Cookie` + a same-origin JS/meta
+ * jump to `/`. This avoids Chromium withholding `SameSite=Strict` cookies on a
+ * cross-site `303 -> ./` redirect chain.
+ */
+const ENTER_ROUTE = '/dsh-remote-token/enter'
 
 /** Credential record holding the lookup key. */
 const LOOKUP_RECORD = 'dsh-remote-token/lookup-key'
@@ -206,6 +216,50 @@ function localOrigin(ctx) {  const advertised = ctx.get('webApp')?.getAdvertised
   if (typeof advertised === 'string' && advertised !== '') return advertised.replace(/\/$/u, '')
   const origin = ctx.get('webServer')?.getOrigin?.()
   return typeof origin === 'string' ? origin : ''
+}
+
+/**
+ * Enumerate reachable IPv4 interface URLs for the listening port so the Settings
+ * page can show LAN / Tailscale / bridge addresses alongside FRP and extra hosts.
+ */
+function isTailscaleIp(ip) {
+  const parts = String(ip).split('.').map(Number)
+  return parts.length === 4 && parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127
+}
+
+function isLanIp(ip) {
+  const parts = String(ip).split('.').map(Number)
+  if (parts.length !== 4) return false
+  if (parts[0] === 192 && parts[1] === 168) return true
+  if (parts[0] === 10) return true
+  return false
+}
+
+function detectNetworkAddresses(localPort) {
+  if (!Number.isInteger(localPort) || localPort <= 0 || localPort > 65535) return []
+  const ifaces = networkInterfaces()
+  const seen = new Set()
+  const items = []
+  for (const [iface, infos] of Object.entries(ifaces)) {
+    if (!Array.isArray(infos)) continue
+    for (const info of infos) {
+      if (!info || info.internal || info.family !== 'IPv4') continue
+      const ip = String(info.address ?? '').trim()
+      if (ip === '' || ip.startsWith('169.254.') || seen.has(ip)) continue
+      seen.add(ip)
+      const kind = isTailscaleIp(ip) ? 'tailscale' : isLanIp(ip) ? 'lan' : 'other'
+      const order = kind === 'lan' ? 0 : kind === 'tailscale' ? 1 : 2
+      items.push({
+        ip,
+        iface,
+        kind,
+        order,
+        url: `http://${ip}:${localPort}`,
+      })
+    }
+  }
+  items.sort((a, b) => a.order - b.order || a.ip.localeCompare(b.ip))
+  return items.map(({ order: _order, ...rest }) => rest)
 }
 
 /**
@@ -535,7 +589,10 @@ export function apply(ctx, config) {
     const tcpPort = normalizePort(body?.tcpPort)
     const httpHost = normalizeHost(body?.httpHost)
     const httpPort = normalizePort(body?.httpPort)
-    const frpKind = body?.frpKind === 'http' ? 'http' : 'tcp'
+    const tcpConfigured = tcpHost !== '' && tcpPort !== undefined
+    const httpConfigured = httpHost !== ''
+    const requestedKind = body?.frpKind === 'http' ? 'http' : body?.frpKind === 'tcp' ? 'tcp' : undefined
+    const frpKind = requestedKind ?? (tcpConfigured ? 'tcp' : httpConfigured ? 'http' : 'tcp')
 
     // The fence compares against the request authority, so the host-with-port
     // form is what matters. Every configured transport contributes its own
@@ -635,6 +692,7 @@ export function apply(ctx, config) {
           ...links,
           lookupKey: key ?? '',
           lookupKeyConfigured: key !== undefined,
+          networkAddresses: detectNetworkAddresses(links.localPort),
           frpc: {
             tcp: frpcProxy(tcpSpec),
             http: frpcProxy(httpSpec),
@@ -744,15 +802,19 @@ export function apply(ctx, config) {
           ? publicUrlFor({ kind: 'http', domain: settings.httpHost, vhostPort: settings.httpPort })
           : publicUrlFor({ kind: 'tcp', domain: settings.tcpHost, remotePort: settings.tcpPort })
         const base = active ?? `${links.origin}/`
-        const target = `${base}${base.includes('?') ? '&' : '?'}token=${encodeURIComponent(links.token ?? '')}`
+        const tokenParam = encodeURIComponent(links.token ?? '')
+        const target = `${base}${base.includes('?') ? '&' : '?'}token=${tokenParam}`
+        const enterBase = base.replace(/\/+$/u, '')
+        const enterUrl = `${enterBase}${ENTER_ROUTE}?token=${tokenParam}`
         if (!wantsJson) {
-          res.writeHead(302, { location: target, 'cache-control': 'no-store' })
+          res.writeHead(302, { location: enterUrl, 'cache-control': 'no-store' })
           res.end()
           return
         }
         replyJson(res, 200, {
           ok: true,
           url: target,
+          enterUrl,
           localUrl: links.localUrl,
           token: links.token,
         })
@@ -760,5 +822,109 @@ export function apply(ctx, config) {
         replyJson(res, 500, { ok: false, message: String(error?.message ?? error) })
       }
     } }), 'dsh-remote-token: lookup route')
+
+    /**
+     * Same-origin browser jump for cross-site token login.
+     *
+     * Uses `node:http` / `node:https` rather than `fetch` because undici treats
+     * `Host` as a forbidden header and would drop it — DSH hashes the request
+     * authority into its `dsh-auth-*` cookie name, so the original `Host` must
+     * arrive intact.
+     */
+    const forwardTokenExchange = (origin, token, reqHeaders, isEncrypted) => new Promise((resolve, reject) => {
+      const target = new URL(`${origin}/`)
+      target.searchParams.set('token', token)
+      const sender = target.protocol === 'https:' ? httpsRequest : httpRequest
+      const headers = { accept: 'text/html' }
+      if (typeof reqHeaders.host === 'string' && reqHeaders.host !== '') {
+        headers.host = reqHeaders.host
+      }
+      const xfp = reqHeaders['x-forwarded-proto']
+      if (typeof xfp === 'string' && xfp !== '') {
+        headers['x-forwarded-proto'] = xfp
+      } else if (isEncrypted) {
+        headers['x-forwarded-proto'] = 'https'
+      }
+      if (typeof reqHeaders['user-agent'] === 'string' && reqHeaders['user-agent'] !== '') {
+        headers['user-agent'] = reqHeaders['user-agent']
+      }
+      if (typeof reqHeaders.cookie === 'string' && reqHeaders.cookie !== '') {
+        headers.cookie = reqHeaders.cookie
+      }
+      const upstream = sender({
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port || (target.protocol === 'https:' ? 443 : 80),
+        path: `${target.pathname}${target.search}`,
+        method: 'GET',
+        headers,
+        timeout: 8000,
+      }, (upstreamRes) => {
+        upstreamRes.resume()
+        resolve({
+          statusCode: upstreamRes.statusCode ?? 502,
+          setCookie: upstreamRes.headers['set-cookie'],
+        })
+      })
+      upstream.on('timeout', () => upstream.destroy(new Error('本机认证超时')))
+      upstream.on('error', reject)
+      upstream.end()
+    })
+
+    const enterHtml = [
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="referrer" content="no-referrer">',
+      '<meta http-equiv="refresh" content="0;url=/">',
+      '<title>正在进入…</title>',
+      '</head>',
+      '<body>',
+      '<script>location.replace("/")</script>',
+      '<noscript><a href="/">继续进入</a></noscript>',
+      '</body>',
+      '</html>',
+    ].join('')
+
+    webCtx.effect(() => webCtx.webServer.register({ kind: 'exact', path: ENTER_ROUTE, auth: 'anonymous', handler: async (req, res) => {
+      let token
+      try {
+        token = new URL(req.url ?? '/', 'http://localhost').searchParams.get('token')?.trim() || ''
+      } catch {
+        token = ''
+      }
+      if (token === '') {
+        replyJson(res, 400, { ok: false, message: '缺少 token 参数' })
+        return
+      }
+      try {
+        const links = loginLinks(ctx)
+        if (links === undefined) throw new Error('Web 端口尚未绑定')
+        const result = await forwardTokenExchange(links.origin, token, req.headers, Boolean(req.socket?.encrypted))
+        if (result.statusCode === 303 || result.statusCode === 200) {
+          const outHeaders = {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+          }
+          if (result.setCookie !== undefined) {
+            outHeaders['set-cookie'] = result.setCookie
+          }
+          res.writeHead(200, outHeaders)
+          res.end(enterHtml)
+          void trace('enter ok (200 same-origin jump)')
+          return
+        }
+        if (result.statusCode === 401 || result.statusCode === 403) {
+          replyJson(res, result.statusCode, { ok: false, message: result.statusCode === 401 ? '令牌无效或已过期' : '当前访问地址未被信任，请加入信任主机列表' })
+          return
+        }
+        replyJson(res, 502, { ok: false, message: `本机认证返回异常状态（HTTP ${result.statusCode}）` })
+      } catch (error) {
+        void trace(`enter failed: ${error?.message ?? String(error)}`)
+        replyJson(res, 502, { ok: false, message: String(error?.message ?? error) })
+      }
+    } }), 'dsh-remote-token: enter route')
   })
 }

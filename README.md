@@ -1,6 +1,6 @@
 # dsh-remote-token
 
-Show the current DeepSeek Harness Web login link inside **Settings → Remote access**, and configure the public host and trusted hosts for a reverse-proxied deployment — from the page, without editing YAML.
+Manage the current DeepSeek Harness Web login link and lookup key inside **Settings → Remote token**, list every reachable address in one place, and configure FRP tunnels and trusted hosts from the page — without editing YAML.
 
 ## The problem
 
@@ -31,40 +31,39 @@ dsh plugin --profile <profile> add ./dsh-remote-token
 
 The plugin ships plain JavaScript with no build step, so no `prepare` script runs and pnpm's build-approval prompt does not appear.
 
-Then open Settings → Remote access.
+Then open Settings → Remote token.
 
 ## What the page shows
 
-- **Local login URL** — `http://127.0.0.1:<port>/?token=<token>`, one click to copy
-- **Remote login URL** — built from the public host you configure
-- **Token** — separately, for pasting into another client
+Three tabs keep each concern clear:
 
-Open the URL once in a browser: the server mints a signed session cookie valid for `cookieMaxAgeDays` (30 by default), and later visits need no token.
-
-### Editing the deployment settings
-
-The same page edits two profile values and writes them through DSH's config editor, so the rest of your patch file is preserved:
-
-| Field | Meaning |
+| Tab | Purpose |
 |---|---|
-| **Public address** | What a browser types, e.g. `dsh.example.com:7000` or `https://dsh.example.com`. Host plus optional port; a scheme prefix is accepted and decides the printed URL. |
-| **Other trusted hosts** | More authorities the fence accepts, one per line — a LAN address, an internal name, a second domain. The public address joins the list automatically on save. |
+| **访问令牌** | Manage the lookup key (generate / copy / replace / delete) and view a unified **访问链接** card listing every reachable URL together — enabled FRP TCP / HTTP addresses, auto-detected IPv4 network interfaces (LAN, Tailscale `100.64.0.0/10`, and other NICs), extra trusted hosts, and the loopback origin. Once a key is set, each link includes `/dsh-remote-token/token?key=...` with a copy button. |
+| **FRP 接入** | Two stacked independent cards (**TCP 代理** and **HTTP 代理**) instead of tabs. Each shows an automatic **已启用** / **未启用** badge, its generated visitor URL, and an inline `frpc` snippet, saved together. |
+| **信任主机** | Displays effective trusted authorities (FRP addresses join automatically) and lets you edit extra hosts such as LAN names or internal domains. The collapsed reverse-proxy snippet card has been removed. |
 
-Leaving extra hosts out is fine; leaving the public address out of the fence is not, which is why it is added for you.
+Open a tokenized login URL once in a browser: the server mints a signed session cookie valid for `cookieMaxAgeDays` (30 by default), and later visits need no token.
 
-Saving remounts the `dsh-remote-token` and `connection` rows, so the change applies without restarting the process.
+### Cross-site login jump (`/dsh-remote-token/enter`)
+
+When another web panel opens `http://target/?token=...` cross-site, DSH answers with a `303 -> ./` redirect. Chromium withholds `SameSite=Strict` cookies across cross-site redirect chains, so the first load lands on the 401 screen until the user presses F5.
+
+`GET /dsh-remote-token/enter?token=<token>` forwards the token exchange to the local DSH listener using `node:http` / `node:https` (preserving `Host`, `X-Forwarded-Proto`, `User-Agent`, and `Cookie` so DSH computes the matching `dsh-auth-*` cookie), passes `Set-Cookie` through unchanged (`SameSite=Strict` intact), and returns `200 OK` with a minimal same-origin HTML meta/JS redirect to `/`.
+
+- `GET /dsh-remote-token/token` (JSON) keeps `url`, `localUrl`, and `token`, and adds `enterUrl`.
+- Plain browser navigation to `GET /dsh-remote-token/token?key=...` redirects through `enterUrl`.
 
 ### Generated frpc config
 
-The page emits an frpc `[[proxies]]` block for the selected transport, with the loopback port DSH actually bound filled in:
+Both transport cards emit their own `frpc` `[[proxies]]` block with the live loopback port DSH bound filled in:
 
-| Tab | frpc type | Notes |
+| Card | frpc type | Activation & notes |
 |---|---|---|
-| **TCP** | `tcp` + `remotePort` | frps publishes one port; the visitor's URL carries it. Terminate TLS in front. |
-| **HTTP** | `http` + `customDomains` | frps routes by domain on `vhost_http_port`; several services can share port 80. The frps-to-local hop is plaintext. |
-| **HTTPS** | `https` + `customDomains` | frps routes on `vhost_https_port` and terminates TLS; configure the certificate on frps. |
+| **TCP 代理** | `tcp` + `remotePort` | Enabled automatically once domain and remote port are set; the visitor URL carries the port. Terminate TLS in front. |
+| **HTTP 代理** | `http` + `customDomains` | Enabled automatically once domain is set (add `vhost` port to build the full visitor URL); services share frps' `vhost_http_port`. |
 
-Every variant points at `127.0.0.1` because DSH refuses a wildcard bind. `localPort` is read from the live listener, so re-copy the block after DSH restarts on a different port.
+Both variants point at `127.0.0.1` because DSH refuses a wildcard bind. `localPort` is read from the live listener, so re-copy the block after DSH restarts on a different port.
 
 ## How the token reaches the page
 
@@ -85,7 +84,8 @@ The guard matters behind a proxy: **a reverse proxy forwards over loopback, so e
 | `GET /dsh-remote-token/data` | DSH session (Host/Origin fence + signed cookie) | any logged-in session, local or proxied |
 | `POST /dsh-remote-token/save` | DSH session | any logged-in session |
 | `POST /dsh-remote-token/key` | DSH session | any logged-in session |
-| `GET /dsh-remote-token/token` | the lookup key | anyone holding the key |
+| `GET /dsh-remote-token/token` | the lookup key | anyone holding the key (JSON returns `url`, `enterUrl`, `localUrl`, `token`) |
+| `GET /dsh-remote-token/enter` | process launch token | anyone holding a valid `token` (verified by DSH itself; permanent key never sent) |
 
 All three settings routes are session-scoped. `key` used to require a loopback
 Host as well, which blocked a remote operator behind a proxy even though `data`

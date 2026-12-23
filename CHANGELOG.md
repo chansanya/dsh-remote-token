@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.5.0
+
+### Same-origin browser jump route (`/dsh-remote-token/enter`)
+
+Opening a cross-site `/?token=<token>` link from another web panel triggers
+DSH's native `303 -> ./` redirect, and Chromium withholds `SameSite=Strict`
+session cookies across a cross-site redirect chain — so the first load lands on
+the 401 login screen until the user presses F5.
+
+The plugin now exposes `GET /dsh-remote-token/enter?token=<token>` (`auth: 'anonymous'`).
+It forwards the exchange to the local DSH listener with `node:http`/`node:https`
+(preserving the original `Host`, `X-Forwarded-Proto`, `User-Agent`, and `Cookie`
+headers so DSH derives the matching `dsh-auth-*` cookie), passes `Set-Cookie`
+through unchanged (keeping `SameSite=Strict`), and responds with `200 OK` plus a
+minimal HTML meta/JS redirect to `/`. Because the redirect originates from the
+target host itself, browsers send the cookie immediately with no refresh needed.
+
+- `GET /dsh-remote-token/token` (JSON) keeps `url`, `localUrl`, and `token` for
+  compatibility and adds `enterUrl`.
+- Plain browser navigation to `GET /dsh-remote-token/token?key=...` now redirects
+  through `enterUrl`.
+
+### Settings page redesign
+
+- Renamed the sidebar entry from **远程访问** to **远程令牌** to avoid confusion
+  with DSH's built-in **远程连接** section.
+- **访问令牌** tab: replaced the **验证** card (`浏览器验证` / `命令行验证`) with
+  a unified **访问链接** card listing every reachable address together — configured
+  FRP TCP / HTTP URLs, auto-detected IPv4 network interfaces (LAN, Tailscale
+  `100.64.0.0/10`, and other NICs), extra trusted hosts, and the loopback origin.
+  `/dsh-remote-token/data` now returns `networkAddresses`.
+- **FRP 接入** tab: removed the TCP / HTTP tab switcher and split them into two
+  independent stacked cards (**TCP 代理** and **HTTP 代理**) with automatic
+  **已启用** / **未启用** badges and inline `frpc` previews, saved together.
+- **信任主机** tab: removed the collapsed **反向代理配置** example card.
+
 ## 1.4.6
 
 ### The key can be set through a proxy

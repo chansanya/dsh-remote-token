@@ -1,6 +1,6 @@
 # dsh-remote-token
 
-在 **设置 → 远程访问** 里显示当前的 DeepSeek Harness 网页登录链接，并可以直接在页面上配置反向代理所需的公网域名与信任主机，不必手改 YAML。
+在 **设置 → 远程令牌** 里管理当前的 DeepSeek Harness 网页登录链接与取令牌密钥，列出所有可达地址，并直接在页面上配置 FRP 接入与信任主机，不必手改 YAML。
 
 ## 解决什么问题
 
@@ -31,40 +31,37 @@ dsh plugin --profile <profile> add ./dsh-remote-token
 
 插件是纯 JavaScript，没有构建步骤，因此不会触发 pnpm 的构建审批提示。
 
-装完后打开 设置 → 远程访问。
+装完后打开 设置 → 远程令牌。
 
-## 页面显示什么
+## 页面包含三个标签页
 
-- **本机登录地址** —— `http://127.0.0.1:<端口>/?token=<令牌>`，一键复制
-- **远程登录地址** —— 用你配置的公网域名拼出
-- **令牌** —— 单独列出，方便贴到别的客户端
-
-在浏览器里打开一次地址，服务端会签发一个有效期为 `cookieMaxAgeDays`（默认 30 天）的签名 cookie，之后再访问就不需要 token 了。
-
-### 修改部署配置
-
-同一个页面还能改两个 profile 配置，通过 DSH 的配置编辑器写入，不会破坏你 patch 文件里的其他内容：
-
-| 字段 | 含义 |
+| 标签页 | 功能 |
 |---|---|
-| **公网地址** | 浏览器里实际输入的地址，例如 `dsh.example.com:7000` 或 `https://dsh.example.com`。主机加可选端口；带协议前缀也可以，它决定生成的链接用 http 还是 https。 |
-| **其他信任主机** | 栅栏额外接受的 authority，每行一个 —— 局域网地址、内网域名、第二个域名。保存时公网地址会自动加入列表。 |
+| **访问令牌** | 管理远程取令牌密钥（生成 / 复制 / 更换 / 删除），并在下方的 **访问链接** 卡片统一列出所有可达地址：已启用的 FRP TCP / HTTP、自动识别的本机网卡 IPv4（局域网、`100.64.0.0/10` Tailscale 及其他网卡）、其他信任主机和本机回环。设置密钥后自动拼接 `/dsh-remote-token/token?key=...`，支持一键复制。 |
+| **FRP 接入** | 不再用 tab 切换，直接拆成 **TCP 代理** 与 **HTTP 代理** 两张独立卡片，填好即自动显示 **已启用** / **未启用** 状态，并分别内联生成访问地址与 `frpc` 配置，底部统一保存。 |
+| **信任主机** | 展示实际生效的信任主机列表（FRP 地址自动加入），并可维护局域网/内网等其他信任主机。已移除示例用的反向代理配置折叠卡。 |
 
-不填额外的没问题；但公网地址必须进栅栏，所以它由插件自动补上。
+在浏览器里打开一次带 token 的登录地址，服务端会签发一个有效期为 `cookieMaxAgeDays`（默认 30 天）的签名 cookie，之后再访问就不需要 token 了。
 
-保存后会重新挂载 `dsh-remote-token` 与 `connection` 两个条目，无需重启进程即可生效。
+### 跨站直达（`/dsh-remote-token/enter`）
+
+从另一个域名的管理面板跨站打开 `http://target/?token=...` 时，DSH 原生返回 `303 -> ./`，Chrome 会因跨站重定向链扣留 `SameSite=Strict` Cookie，导致首次打开停在 401 登录页（需要按一次 F5）。
+
+`GET /dsh-remote-token/enter?token=<token>` 通过本机 `node:http` / `node:https`（完整透传 `Host`、`X-Forwarded-Proto`、`User-Agent`、`Cookie`）完成换取后，**原样透传 `Set-Cookie`（不降级 `SameSite=Strict`）** 并返回 `200 OK` + 同源 JS/meta 跳转 `/`——由目标站点自己发起导航，浏览器立刻带上 Cookie，无需手动刷新。
+
+- `GET /dsh-remote-token/token` 的 JSON 响应保留 `url`、`localUrl`、`token`，并新增 `enterUrl`。
+- 浏览器直接打开 `GET /dsh-remote-token/token?key=...` 时也会自动经由 `enterUrl` 落地。
 
 ### 自动生成 frpc 配置
 
-页面会按你选的传输方式生成一段 frpc `[[proxies]]`，其中 `localPort` 自动填入 DSH 实际监听的端口：
+两张代理卡片会按各自填写的域名与端口分别生成 `frpc` 的 `[[proxies]]` 配置，`localPort` 自动填入 DSH 实际监听端口：
 
-| 标签页 | frpc 类型 | 说明 |
+| 卡片 | frpc 类型 | 启用条件与说明 |
 |---|---|---|
-| **TCP** | `tcp` + `remotePort` | frps 公布一个端口，访问地址带这个端口。TLS 需要自己在前面套。 |
-| **HTTP** | `http` + `customDomains` | frps 在 `vhost_http_port` 上按域名路由，多个服务可共用 80。frps 到本机这一段是明文。 |
-| **HTTPS** | `https` + `customDomains` | frps 在 `vhost_https_port` 上路由并终结 TLS，证书配在 frps。 |
+| **TCP 代理** | `tcp` + `remotePort` | 填写域名与远程端口后自动启用；访问地址带该端口。TLS 需自行在前置网关终止。 |
+| **HTTP 代理** | `http` + `customDomains` | 填写域名后自动启用（填写 `vhost` 端口生成完整访问地址）；多个 HTTP 服务共用 frps 的 `vhost_http_port`。 |
 
-所有变体都指向 `127.0.0.1`，因为 DSH 拒绝通配地址绑定。`localPort` 取自当前监听，DSH 换端口重启后需要重新复制这段配置。
+两个变体都指向 `127.0.0.1`，因为 DSH 拒绝通配地址绑定。`localPort` 取自当前监听，DSH 换端口重启后需要重新复制配置。
 
 ## 令牌是怎么到达页面的
 
@@ -85,7 +82,8 @@ dsh plugin --profile <profile> add ./dsh-remote-token
 | `GET /dsh-remote-token/data` | DSH 会话（Host/Origin 栅栏 + 签名 cookie） | 任何已登录会话，本机或代理均可 |
 | `POST /dsh-remote-token/save` | DSH 会话 | 任何已登录会话 |
 | `POST /dsh-remote-token/key` | DSH 会话 | 任何已登录会话 |
-| `GET /dsh-remote-token/token` | 取令牌密钥 | 任何持有密钥的人 |
+| `GET /dsh-remote-token/token` | 取令牌密钥 | 任何持有密钥的人（JSON 返回 `url`、`enterUrl`、`localUrl`、`token`） |
+| `GET /dsh-remote-token/enter` | 当前进程 launch token | 任何持有有效 `token` 的人（由本机 DSH 原生校验，不暴露永久密钥） |
 
 三个设置类路由都按会话鉴权。`key` 以前还要求本机 Host，结果只挡住了经代理访问的运维 —— `data` 本来就会把同一个密钥返回给那个会话。
 

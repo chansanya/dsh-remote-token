@@ -227,23 +227,18 @@ window.__ModuleLoader__.load({
       const [extraHosts, setExtraHosts] = useState('')
       const [busy, setBusy] = useState(false)
       const [message, setMessage] = useState(undefined)
-      // Which frp transport the profile uses; decides which fields are shown.
+      // Which frp transport is marked primary in config for legacy callers.
       const [frpKind, setFrpKind] = useState('tcp')
       // Each transport owns its domain and port. They are separate services, so
-      // one shared field would overwrite the other when the tab is switched.
+      // both cards stay visible side by side (stacked) without overwriting each other.
       const [tcpHostDraft, setTcpHostDraft] = useState('')
       const [tcpPortDraft, setTcpPortDraft] = useState('')
       const [httpHostDraft, setHttpHostDraft] = useState('')
       const [httpPortDraft, setHttpPortDraft] = useState('')
 
-      // The proxy configs are reference material: collapsed until asked for.
-      const [proxyOpen, setProxyOpen] = useState(false)
-      const [proxyTab, setProxyTab] = useState('caddy')
       const [keyDraft, setKeyDraft] = useState(() => snapshot?.lookupKey || '')
       const [keyBusy, setKeyBusy] = useState(false)
       const [keyMessage, setKeyMessage] = useState(undefined)
-      // Which verification form to show: a browser link or a shell command.
-      const [verifyTab, setVerifyTab] = useState('browser')
       // Editing a stored key swaps the masked row for the form; a stored key is
       // never replaced by an accidental save.
       const [keyEditing, setKeyEditing] = useState(false)
@@ -305,12 +300,19 @@ window.__ModuleLoader__.load({
             const port = Number.parseInt(value, 10)
             return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined
           }
+          const nextTcpHost = clean(tcpHostDraft)
+          const nextTcpPort = portOrUndefined(tcpPortDraft)
+          const nextHttpHost = clean(httpHostDraft)
+          const nextHttpPort = portOrUndefined(httpPortDraft)
+          const tcpReady = nextTcpHost !== '' && nextTcpPort !== undefined
+          const httpReady = nextHttpHost !== ''
+          const nextKind = tcpReady && !httpReady ? 'tcp' : httpReady && !tcpReady ? 'http' : frpKind
           const payload = {
-            frpKind,
-            tcpHost: clean(tcpHostDraft),
-            tcpPort: portOrUndefined(tcpPortDraft),
-            httpHost: clean(httpHostDraft),
-            httpPort: portOrUndefined(httpPortDraft),
+            frpKind: nextKind,
+            tcpHost: nextTcpHost,
+            tcpPort: nextTcpPort,
+            httpHost: nextHttpHost,
+            httpPort: nextHttpPort,
             trustedHosts: extraHosts,
           }
 
@@ -391,27 +393,78 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /**
-       * Two verification forms: a header-based curl (safe) and a browser link
-       * (convenient). The link carries the key in the query, so it lands in
-       * history and access logs — the page says so next to it.
-       */
-      // The verify link is opened from wherever this page is being read, so it
-      // has to point at the public address, not at loopback. `remoteUrl` went
-      // away with the per-transport hosts; `publicUrl` is the derived one for
-      // the active transport. Fall back to the local login URL when no public
-      // address is configured yet.
-      const publicOrigin = snapshot?.publicUrl?.[snapshot?.frpKind === 'http' ? 'http' : 'tcp']
-      const keyOrigin = String(publicOrigin || snapshot?.localUrl || '')
-        .replace(/\/?\?.*$/u, '')
-        .replace(/\/+$/u, '') || 'http://127.0.0.1:3080'
-      const keyCurl = `curl -H "X-Remote-Key: ${keyDraft}" ${keyOrigin}/dsh-remote-token/token`
-      const keyLink = `${keyOrigin}/dsh-remote-token/token?key=${encodeURIComponent(keyDraft)}`
+      const cleanHost = value => String(value ?? '').trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
+      const parsePort = value => {
+        const port = Number.parseInt(value, 10)
+        return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined
+      }
 
-      const verifyTabs = [
-        { id: 'browser', label: '浏览器验证' },
-        { id: 'curl', label: '命令行验证' },
-      ]
+      const tcpHostClean = cleanHost(tcpHostDraft)
+      const tcpPortNum = parsePort(tcpPortDraft)
+      const httpHostClean = cleanHost(httpHostDraft)
+      const httpPortNum = parsePort(httpPortDraft)
+      const tcpEnabled = tcpHostClean !== '' && tcpPortNum !== undefined
+      const httpEnabled = httpHostClean !== ''
+
+      /**
+       * Build the unified list of every reachable URL for this instance:
+       * configured FRP addresses, auto-detected NIC IPv4 addresses (LAN / Tailscale / others),
+       * extra trusted authorities, and the local loopback origin.
+       */
+      const accessEntries = (() => {
+        const entries = []
+        const seen = new Set()
+        const pushEntry = (label, baseUrl, tagKind) => {
+          const base = String(baseUrl ?? '').trim().replace(/\/?\?.*$/u, '').replace(/\/+$/u, '')
+          if (base === '' || seen.has(base.toLowerCase())) return
+          seen.add(base.toLowerCase())
+          const url = keyConfigured && keyDraft.trim() !== ''
+            ? `${base}/dsh-remote-token/token?key=${encodeURIComponent(keyDraft.trim())}`
+            : base
+          entries.push({ label, base, url, tagKind })
+        }
+
+        const tcpBase = snapshot?.publicUrl?.tcp || (tcpEnabled ? `http://${tcpHostClean}:${tcpPortNum}` : '')
+        const httpBase = snapshot?.publicUrl?.http
+          || (httpHostClean !== '' ? (httpPortNum !== undefined ? `http://${httpHostClean}:${httpPortNum}` : `http://${httpHostClean}`) : '')
+        if (tcpBase) pushEntry('FRP · TCP', tcpBase, 'frp')
+        if (httpBase) pushEntry('FRP · HTTP', httpBase, 'frp')
+
+        const netAddrs = Array.isArray(snapshot?.networkAddresses) ? snapshot.networkAddresses : []
+        for (const item of netAddrs) {
+          if (!item?.url) continue
+          const label = item.kind === 'tailscale'
+            ? `Tailscale (${item.iface})`
+            : item.kind === 'lan'
+              ? `局域网 (${item.iface})`
+              : item.iface || '网卡'
+          pushEntry(label, item.url, item.kind === 'tailscale' ? 'vpn' : 'nic')
+        }
+
+        const derived = derivedAuthorities(snapshot)
+        const extraFromConfig = String(extraHosts ?? '')
+          .split(/[\s,;]+/u)
+          .map(s => s.trim())
+          .filter(Boolean)
+        const trustedList = (snapshot?.trustedHosts || [])
+          .filter(host => !derived.includes(host))
+        const mergedExtras = [...new Set([...trustedList, ...extraFromConfig])]
+        const pageHost = typeof window !== 'undefined' ? window.location.host.toLowerCase() : ''
+        const pageProto = typeof window !== 'undefined' ? window.location.protocol : 'http:'
+        for (const authority of mergedExtras) {
+          const bare = authority.replace(/^https?:\/\//iu, '').replace(/\/.*$/u, '')
+          if (bare === '') continue
+          const scheme = /^https:\/\//iu.test(authority) || (bare.toLowerCase() === pageHost && pageProto === 'https:') || /:443$/u.test(bare)
+            ? 'https://'
+            : 'http://'
+          pushEntry('其他地址', `${scheme}${bare}`, 'extra')
+        }
+
+        const localBase = String(snapshot?.origin || snapshot?.localUrl || '').replace(/\/?\?.*$/u, '').replace(/\/+$/u, '')
+        if (localBase) pushEntry('本机', localBase, 'local')
+
+        return entries
+      })()
 
       /**
        * Generate a 192-bit key as base64url.
@@ -475,6 +528,12 @@ window.__ModuleLoader__.load({
         .drt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .drt-badge { flex: none; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 999px; padding: 1px 8px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
         .drt-badge[data-on='true'] { color: var(--dsw-alias-state-success-primary); border-color: currentColor; }
+        .drt-link-list { display: flex; flex-direction: column; gap: 8px; }
+        .drt-link-item { display: flex; flex-direction: column; gap: 4px; }
+        .drt-link-meta { display: flex; align-items: center; gap: 6px; }
+        .drt-link-tag { display: inline-flex; align-items: center; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 5px; padding: 1px 6px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); font-size: 11px; line-height: 15px; }
+        .drt-link-tag[data-kind='frp'], .drt-link-tag[data-kind='vpn'] { color: var(--dsw-alias-brand-primary); border-color: currentColor; background: transparent; }
+        .drt-save-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 2px 2px 0; }
         .drt-keyrow { display: flex; align-items: center; gap: 4px; background: var(--dsw-alias-bg-layer-2); border-radius: 8px; padding: 10px 12px; }
         .drt-secret-value { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--dsw-alias-label-secondary); font: 13px/20px var(--ds-font-family-code); letter-spacing: 0.06em; }
         .drt-icon-btn { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; cursor: pointer; border: 0.5px solid transparent; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-tertiary); }
@@ -537,201 +596,139 @@ window.__ModuleLoader__.load({
           h('div', { className: 'drt-hint' }, '重启后凭它从外部取回当前登录地址'),
         ),
 
-        // Card 2 — how to use the key. Apart from the key row: the two answer
-        // different questions and used to be stacked into one block.
-        keyConfigured
-          ? h('div', { className: 'drt-card' },
-              h('div', { className: 'drt-title' }, '验证'),
-              h('div', { className: 'drt-tabs' },
-                verifyTabs.map(t => h('button', {
-                  key: t.id,
-                  type: 'button',
-                  className: 'drt-tab',
-                  'data-active': String(verifyTab === t.id),
-                  onClick: () => setVerifyTab(t.id),
-                }, t.label)),
-              ),
-              h('div', { className: 'drt-value' },
-                h('code', { className: 'drt-code' }, verifyTab === 'browser' ? keyLink : keyCurl),
-                h(CopyButton, { text: verifyTab === 'browser' ? keyLink : keyCurl }),
-              ),
-              h('div', { className: 'drt-hint' },
-                verifyTab === 'browser'
-                  ? '在浏览器打开，直接跳到登录地址'
-                  : '用请求头传密钥，返回当前登录地址',
-              ),
-            )
-          : null,
-      ]
-
-      const transportTabs = [
-        { id: 'tcp', label: 'TCP' },
-        { id: 'http', label: 'HTTP' },
-      ]
-
-      /** Why the two transports need different fields. */
-      const transportHint = {
-        tcp: 'frps 给本服务单独占用一个端口，访问地址带那个端口。',
-        http: '所有 HTTP 代理共用 frps 的一个端口，靠域名区分服务。',
-      }
-
-      /** The domain of whichever transport is on screen. */
-      const activeHost = frpKind === 'http' ? httpHostDraft : tcpHostDraft
-
-      /**
-       * The URL a visitor types for the selected transport, built from that
-       * transport's own host and port — the other transport's values never leak
-       * in. Left undefined while a piece is missing, so the page says so instead
-       * of printing a guess.
-       *
-       * The launch token is appended when there is one: without it the URL opens a
-       * 401, so a copy-ready address that omits it is not actually copy-ready.
-       */
-      const frpAccessUrl = (() => {
-        const domain = String(activeHost ?? '').trim().replace(/^https?:\/\//iu, '').replace(/[:/].*$/u, '')
-        if (domain === '') return undefined
-        const port = Number.parseInt(frpKind === 'http' ? httpPortDraft : tcpPortDraft, 10)
-        if (!Number.isInteger(port) || port <= 0 || port > 65535) return undefined
-        const base = `http://${domain}:${port}/`
-        const token = snapshot?.token
-        return token ? `${base}?token=${encodeURIComponent(token)}` : base
-      })()
-
-      /**
-       * The form feeds both the advertised URL and the trust fence; the extra
-       * field adds the other ways the same instance is reached.
-       */
-      const frpTab = [
-        // Card 1 — how the tunnel presents this instance.
+        // Card 2 — unified list of every reachable access link (FRP + NICs + extra hosts + local).
         h('div', { className: 'drt-card' },
-          // The transport comes first because it decides which fields matter:
-          // TCP claims its own port, HTTP shares frps' vhost port and separates
-          // services by domain alone.
-          h('div', { className: 'drt-field' },
-            h('div', { className: 'drt-label' }, '代理类型'),
-            h('div', { className: 'drt-tabs' },
-              transportTabs.map(t => h('button', {
-                key: t.id,
-                type: 'button',
-                className: 'drt-tab',
-                'data-active': String(frpKind === t.id),
-                onClick: () => setFrpKind(t.id),
-              }, t.label)),
-            ),
-            h('div', { className: 'drt-hint' },
-              transportHint[frpKind] || '',
-            ),
+          h('div', { className: 'drt-head' },
+            h('div', { className: 'drt-title' }, '访问链接'),
+            h('span', { className: 'drt-badge' }, `${accessEntries.length} 个地址`),
           ),
-          // Each transport shows its own pair. Both are always stored, so filling
-          // in one leaves the other untouched — they are separate services, often
-          // under different names.
+          accessEntries.length > 0
+            ? h('div', { className: 'drt-link-list' },
+                accessEntries.map(entry => h('div', { key: entry.base, className: 'drt-link-item' },
+                  h('div', { className: 'drt-link-meta' },
+                    h('span', { className: 'drt-link-tag', 'data-kind': entry.tagKind }, entry.label),
+                  ),
+                  h('div', { className: 'drt-value' },
+                    h('code', { className: 'drt-code' }, entry.url),
+                    h(CopyButton, { text: entry.url }),
+                  ),
+                )),
+              )
+            : h('div', { className: 'drt-hint' }, '暂无可用地址，请先在「FRP 接入」或「信任主机」中配置。'),
+          h('div', { className: 'drt-hint' },
+            keyConfigured
+              ? '以上地址均已拼接取令牌参数，可直接用于外部面板收录或打开（链接含密钥，请勿分享给他人）'
+              : '设置密钥后，以上地址会自动拼接取令牌参数（?key=...）',
+          ),
+        ),
+      ]
+
+      const token = snapshot?.token
+      const tcpAccessUrl = tcpEnabled
+        ? `${`http://${tcpHostClean}:${tcpPortNum}/`}${token ? `?token=${encodeURIComponent(token)}` : ''}`
+        : undefined
+      const httpAccessUrl = httpHostClean !== '' && httpPortNum !== undefined
+        ? `${`http://${httpHostClean}:${httpPortNum}/`}${token ? `?token=${encodeURIComponent(token)}` : ''}`
+        : undefined
+
+      const frpTab = [
+        // Card 1 — TCP proxy (enabled automatically when domain + remotePort are filled).
+        h('div', { className: 'drt-card' },
+          h('div', { className: 'drt-head' },
+            h('div', { className: 'drt-title' }, 'TCP 代理'),
+            h('span', { className: 'drt-badge', 'data-on': String(tcpEnabled) },
+              tcpEnabled ? '已启用' : '未启用'),
+          ),
+          h('div', { className: 'drt-hint' }, 'frps 给本服务单独占用一个端口，访问地址带那个端口。'),
           h(Field, {
             label: '域名',
-            value: activeHost,
-            onChange: value => (frpKind === 'http' ? setHttpHostDraft(value) : setTcpHostDraft(value)),
-            placeholder: frpKind === 'http' ? 'yfdsh.example.com' : 'dsh.example.com',
-            hint: frpKind === 'http'
-              ? 'frps 靠这个域名区分服务，可以和 TCP 的不同'
-              : '访问地址为 域名:远程端口，可以和 HTTP 的不同',
+            value: tcpHostDraft,
+            onChange: setTcpHostDraft,
+            placeholder: 'dsh.example.com',
+            hint: '访问地址为 域名:远程端口，可与 HTTP 的不同',
           }),
-          frpKind === 'http'
-            ? h(Field, {
-                label: 'frps 的 vhost 端口',
-                value: httpPortDraft,
-                onChange: setHttpPortDraft,
-                placeholder: '9521',
-                hint: 'frps 配置里的 vhost_http_port，所有 HTTP 代理共用',
-                rows: 1,
-              })
-            : h(Field, {
-                label: '远程端口',
-                value: tcpPortDraft,
-                onChange: setTcpPortDraft,
-                placeholder: '9568',
-                hint: 'frps 上为本服务占用的端口',
-                rows: 1,
-              }),
-          // The visitor URL belongs with the fields that produce it, so it is
-          // copied from here rather than from a separate card that would repeat
-          // it without context.
+          h(Field, {
+            label: '远程端口',
+            value: tcpPortDraft,
+            onChange: setTcpPortDraft,
+            placeholder: '9568',
+            hint: 'frps 上为本服务占用的端口',
+            rows: 1,
+          }),
           h('div', { className: 'drt-field' },
             h('div', { className: 'drt-label' }, '访问地址'),
-            frpAccessUrl
+            tcpAccessUrl
               ? h('div', { className: 'drt-value' },
-                  h('code', { className: 'drt-code' }, frpAccessUrl),
-                  h(CopyButton, { text: frpAccessUrl }),
+                  h('code', { className: 'drt-code' }, tcpAccessUrl),
+                  h(CopyButton, { text: tcpAccessUrl }),
                 )
-              : h('div', { className: 'drt-hint' }, '填写域名和端口后生成'),
+              : h('div', { className: 'drt-hint' }, '填写域名和远程端口后自动启用并生成'),
           ),
-          // The fields above are local until saved, and the stanza below is
-          // generated from what the server holds — so a save action belongs on
-          // this card, not only on the trust tab.
-          h('div', { className: 'drt-actions' },
-            h('button', {
-              type: 'button',
-              className: 'drt-btn',
-              disabled: busy,
-              onClick: submit,
-            }, busy ? '保存中…' : '保存'),
-            message
-              ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
+          h('div', { className: 'drt-field' },
+            h('div', { className: 'drt-label' }, 'frpc 配置'),
+            snapshot
+              ? h('pre', { className: 'drt-block' }, frpc.tcp || '（暂无）')
+              : h('div', { className: 'drt-hint' }, '等待端口…'),
+            frpc.tcp
+              ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc.tcp }))
               : null,
           ),
         ),
 
-        // Card 2 — the stanza that gets traffic through the tunnel. The visitor
-        // URL is not repeated here: it follows from the fields above and already
-        // appears on the access-token tab, where it is actually needed.
+        // Card 2 — HTTP proxy (enabled automatically when domain is filled).
         h('div', { className: 'drt-card' },
-          h('div', { className: 'drt-label' }, 'frpc 配置'),
-          snapshot
-            ? h('pre', { className: 'drt-block' }, frpc[frpKind] || '（暂无）')
-            : h('div', { className: 'drt-hint' }, '等待端口…'),
-          frpc[frpKind]
-            ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc[frpKind] }))
+          h('div', { className: 'drt-head' },
+            h('div', { className: 'drt-title' }, 'HTTP 代理'),
+            h('span', { className: 'drt-badge', 'data-on': String(httpEnabled) },
+              httpEnabled ? '已启用' : '未启用'),
+          ),
+          h('div', { className: 'drt-hint' }, '所有 HTTP 代理共用 frps 的一个端口，靠域名区分服务。'),
+          h(Field, {
+            label: '域名',
+            value: httpHostDraft,
+            onChange: setHttpHostDraft,
+            placeholder: 'yfdsh.example.com',
+            hint: 'frps 靠这个域名区分服务，可与 TCP 的不同',
+          }),
+          h(Field, {
+            label: 'frps 的 vhost 端口',
+            value: httpPortDraft,
+            onChange: setHttpPortDraft,
+            placeholder: '9521',
+            hint: 'frps 配置里的 vhost_http_port，所有 HTTP 代理共用',
+            rows: 1,
+          }),
+          h('div', { className: 'drt-field' },
+            h('div', { className: 'drt-label' }, '访问地址'),
+            httpAccessUrl
+              ? h('div', { className: 'drt-value' },
+                  h('code', { className: 'drt-code' }, httpAccessUrl),
+                  h(CopyButton, { text: httpAccessUrl }),
+                )
+              : h('div', { className: 'drt-hint' }, '填写域名和 vhost 端口后生成'),
+          ),
+          h('div', { className: 'drt-field' },
+            h('div', { className: 'drt-label' }, 'frpc 配置'),
+            snapshot
+              ? h('pre', { className: 'drt-block' }, frpc.http || '（暂无）')
+              : h('div', { className: 'drt-hint' }, '等待端口…'),
+            frpc.http
+              ? h('div', { className: 'drt-actions' }, h(CopyButton, { text: frpc.http }))
+              : null,
+          ),
+        ),
+
+        h('div', { className: 'drt-save-bar' },
+          h('button', {
+            type: 'button',
+            className: 'drt-btn',
+            disabled: busy,
+            onClick: submit,
+          }, busy ? '保存中…' : '保存'),
+          message
+            ? h('span', { className: message.kind === 'ok' ? 'drt-ok' : 'drt-err' }, message.text)
             : null,
         ),
-      ]
-
-      /**
-       * The trust fence, plus the proxy configs that feed it.
-       *
-       * The fence is what decides whether DSH answers a host at all; a proxy is
-       * what presents that host to it. Keeping them together is the point: a
-       * proxy name that is not in the fence loads the page for nobody, so the
-       * two lists belong side by side.
-       */
-      // The proxy examples follow the transport on screen, so the snippet and
-      // the field above it name the same host.
-      const fenceHost = String(activeHost ?? '').trim().replace(/^https?:\/\//u, '').replace(/[:/].*$/u, '')
-        || 'dsh.example.com'
-
-      /** The three snippets offered behind the disclosure, built once so the
-       *  preview and the copy button can never disagree. */
-      const caddyConfig = `${fenceHost} {\n    reverse_proxy 127.0.0.1:3080\n}`
-      const nginxConfig = [
-        'server {',
-        '    listen 443 ssl;',
-        `    server_name ${fenceHost};`,
-        '',
-        '    location / {',
-        '        proxy_pass http://127.0.0.1:3080;',
-        '        proxy_set_header Host $host;',
-        '        proxy_http_version 1.1;',
-        '        proxy_set_header Upgrade $http_upgrade;',
-        '        proxy_set_header Connection "upgrade";',
-        '    }',
-        '}',
-      ].join('\n')
-      const dshArgs = [
-        'dsh web --port 3080 --host 127.0.0.1 --no-open \\',
-        `  --public-url https://${fenceHost}/ \\`,
-        `  --trusted-host ${fenceHost}`,
-      ].join('\n')
-
-      const proxyTabs = [
-        { id: 'caddy', label: 'Caddy' },
-        { id: 'nginx', label: 'nginx' },
       ]
 
       const fenceTab = [
@@ -780,58 +777,6 @@ window.__ModuleLoader__.load({
             + '页面能打开但所有接口返回 403。空着一行都不填也可以，前提是一直用同一个域名访问。',
           ),
         ),
-
-        // The proxy configs are reference material, not something every visitor
-        // needs: collapsed by default so the fence above stays the focus, and a
-        // single card with tabs rather than two blocks that must scroll past each
-        // other.
-        h('div', { className: 'drt-card' },
-          h('button', {
-            type: 'button',
-            className: 'drt-disclosure',
-            'aria-expanded': String(proxyOpen),
-            onClick: () => setProxyOpen(previous => !previous),
-          },
-            h('span', { className: 'drt-disclosure-caret', 'data-open': String(proxyOpen) }, '▸'),
-            h('span', null, '反向代理配置'),
-          ),
-          proxyOpen
-            ? h('div', { className: 'drt-snippets' },
-                h('div', { className: 'drt-tabs' },
-                  proxyTabs.map(t => h('button', {
-                    key: t.id,
-                    type: 'button',
-                    className: 'drt-tab',
-                    'data-active': String(proxyTab === t.id),
-                    onClick: () => setProxyTab(t.id),
-                  }, t.label)),
-                ),
-                proxyTab === 'caddy'
-                  ? h('div', { className: 'drt-snippet' },
-                      h('pre', { className: 'drt-block' }, caddyConfig),
-                      h('div', { className: 'drt-actions' }, h(CopyButton, { text: caddyConfig })),
-                      h('div', { className: 'drt-hint' },
-                        'Caddy 自动申请证书并处理 HTTPS。代理会原样转发 Host，所以上面这个域名要进信任列表。',
-                      ),
-                    )
-                  : h('div', { className: 'drt-snippet' },
-                      h('pre', { className: 'drt-block' }, nginxConfig),
-                      h('div', { className: 'drt-actions' }, h(CopyButton, { text: nginxConfig })),
-                      h('div', { className: 'drt-hint' },
-                        'Upgrade 与 Connection 两行必需：会话走 WebSocket，缺了会在首次加载后断开。',
-                      ),
-                    ),
-                h('div', { className: 'drt-snippet' },
-                  h('div', { className: 'drt-label' }, 'DSH 启动参数'),
-                  h('pre', { className: 'drt-block' }, dshArgs),
-                  h('div', { className: 'drt-actions' }, h(CopyButton, { text: dshArgs })),
-                  h('div', { className: 'drt-hint' },
-                    '不需要 frp 时这样启动即可；代理和 DSH 之间走 loopback，不必绑 0.0.0.0。',
-                  ),
-                ),
-              )
-            : h('div', { className: 'drt-hint' }, '点击展开 Caddy / nginx 示例'),
-        ),
       ]
 
       /** Which tab body to render; kept explicit so a new mode is not forgotten. */
@@ -858,7 +803,7 @@ return {
           name: 'settings.section',
           id: 'remote-access',
           order: 80,
-          label: '远程访问',
+          label: '远程令牌',
         }, RemoteAccessSection))
       },
     }
