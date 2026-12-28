@@ -358,15 +358,76 @@ function normalizeAuthorities(values) {
 }
 
 /**
+ * Parse `--trusted-host` flags directly from argv as a fallback when the
+ * `webStartup` Cordis service is unavailable (e.g. DSH 0.2.x).
+ *
+ * Matches Commander's variadic `--trusted-host <authority...>` option: accepts
+ * both `--trusted-host=a` and `--trusted-host a b` up to the next `-*` flag.
+ */
+function parseCliTrustedHosts(argv = process.argv) {
+  if (!Array.isArray(argv)) return []
+  const raw = []
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] ?? '')
+    if (arg === '--') break
+    if (arg === '--trusted-host') {
+      while (i + 1 < argv.length) {
+        const next = String(argv[i + 1] ?? '')
+        if (next === '' || next.startsWith('-')) break
+        raw.push(next)
+        i += 1
+      }
+      continue
+    }
+    if (arg.startsWith('--trusted-host=')) {
+      const value = arg.slice('--trusted-host='.length)
+      if (value !== '') raw.push(value)
+    }
+  }
+  return raw
+}
+
+/**
+ * Read immutable authorities passed via `--trusted-host` at process launch.
+ *
+ * Prefers DSH 0.3+/0.4+'s `webStartup` service (which already ran Commander),
+ * falling back to `process.argv` parsing.
+ */
+function readStartupTrustedHosts(ctx) {
+  const fromService = ctx?.get?.('webStartup')?.trustedHosts
+  const raw = Array.isArray(fromService) && fromService.length > 0
+    ? fromService
+    : parseCliTrustedHosts(process.argv)
+  const seen = new Set()
+  const result = []
+  for (const entry of raw) {
+    for (const piece of String(entry ?? '').split(/[\s,;]+/u)) {
+      const cleaned = piece.trim().replace(/^https?:\/\//iu, '').replace(/\/.*$/u, '')
+      if (cleaned === '') continue
+      const key = cleaned.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      result.push(cleaned)
+    }
+  }
+  return result
+}
+
+/**
  * Read the current `connection.trustedHosts` verbatim from the profile without
- * mutating or re-deriving historical entries.
+ * mutating or re-deriving historical entries, alongside read-only startup
+ * `--trusted-host` flags.
  */
 function currentSettings(ctx) {
   const editor = ctx.get('configEditor')
   const rows = typeof editor?.entries === 'function' ? editor.entries() : []
   const connection = rows.find(entry => entry.options?.id === CONNECTION_ENTRY_ID)?.options?.config ?? {}
+  const configured = Array.isArray(connection.trustedHosts)
+    ? connection.trustedHosts.filter(item => typeof item === 'string' && item.trim() !== '')
+    : []
   return {
-    trustedHosts: Array.isArray(connection.trustedHosts) ? connection.trustedHosts : [],
+    trustedHosts: configured,
+    startupTrustedHosts: readStartupTrustedHosts(ctx),
   }
 }
 
@@ -426,7 +487,17 @@ export function apply(ctx, _config) {
     if (entry === undefined) return
     const id = entry.id ?? entry.options?.id
     if (typeof id !== 'string') return
-    await loader.update(id, { config: { ...(entry.options?.config ?? {}), trustedHosts } })
+    // Keep launch-time `--trusted-host` authorities active when remounting so
+    // editing profile rows never locks out an operator connected via CLI flags.
+    const merged = []
+    const seen = new Set()
+    for (const item of [...readStartupTrustedHosts(ctx), ...trustedHosts]) {
+      const key = String(item ?? '').trim().toLowerCase()
+      if (key === '' || seen.has(key)) continue
+      seen.add(key)
+      merged.push(String(item).trim())
+    }
+    await loader.update(id, { config: { ...(entry.options?.config ?? {}), trustedHosts: merged } })
   }
 
   /**
@@ -449,8 +520,9 @@ export function apply(ctx, _config) {
     }
 
     const existing = Array.isArray(connectionEntry.options?.config?.trustedHosts)
-      ? connectionEntry.options.config.trustedHosts
+      ? connectionEntry.options.config.trustedHosts.filter(item => typeof item === 'string' && item.trim() !== '')
       : []
+    const startupHosts = readStartupTrustedHosts(ctx)
 
     let nextHosts
     const action = typeof body?.action === 'string' ? body.action : ''
@@ -460,9 +532,13 @@ export function apply(ctx, _config) {
         throw new Error('请输入要添加的信任主机，例如 dsh.example.com:9568')
       }
       const existingKeys = new Set(existing.map(item => String(item).toLowerCase()))
-      const fresh = additions.filter(item => !existingKeys.has(item.toLowerCase()))
+      const startupKeys = new Set(startupHosts.map(item => String(item).toLowerCase()))
+      const fresh = additions.filter(item => !existingKeys.has(item.toLowerCase()) && !startupKeys.has(item.toLowerCase()))
       if (fresh.length === 0) {
-        throw new Error(`信任主机已存在：${additions.join(', ')}`)
+        const allFromStartup = additions.every(item => startupKeys.has(item.toLowerCase()) && !existingKeys.has(item.toLowerCase()))
+        throw new Error(allFromStartup
+          ? `已由启动参数 --trusted-host 放行，无需重复添加：${additions.join(', ')}`
+          : `信任主机已存在：${additions.join(', ')}`)
       }
       nextHosts = [...existing, ...fresh]
     } else if (action === 'remove') {
@@ -483,6 +559,7 @@ export function apply(ctx, _config) {
     void trace(`saved action=${action || 'replace'} trusted=${nextHosts.join(',') || 'none'}`)
     return {
       trustedHosts: nextHosts,
+      startupTrustedHosts: startupHosts,
       ...(loginLinks(ctx) ?? {}),
     }
   }

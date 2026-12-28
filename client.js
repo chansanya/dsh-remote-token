@@ -200,6 +200,21 @@ window.__ModuleLoader__.load({
       const keyConfigured = keyOverride ?? (snapshot?.lookupKeyConfigured === true)
 
       const trustedHosts = Array.isArray(snapshot?.trustedHosts) ? snapshot.trustedHosts : []
+      const startupTrustedHosts = Array.isArray(snapshot?.startupTrustedHosts) ? snapshot.startupTrustedHosts : []
+      const startupOnlyHosts = (() => {
+        const configuredKeys = new Set(trustedHosts.map(item => String(item ?? '').trim().toLowerCase()))
+        return startupTrustedHosts.filter(item => !configuredKeys.has(String(item ?? '').trim().toLowerCase()))
+      })()
+      const totalTrustedCount = startupOnlyHosts.length + trustedHosts.length
+      const listenHost = (() => {
+        const raw = String(snapshot?.origin || snapshot?.localUrl || '').trim()
+        if (!raw) return ''
+        try {
+          return new URL(raw).host
+        } catch {
+          return ''
+        }
+      })()
 
       const copySilent = (text) => {
         if (!text) return
@@ -329,13 +344,19 @@ window.__ModuleLoader__.load({
 
         const pageHost = typeof window !== 'undefined' ? window.location.host.toLowerCase() : ''
         const pageProto = typeof window !== 'undefined' ? window.location.protocol : 'http:'
-        for (const authority of trustedHosts) {
+        const pushTrustedAuthority = (authority, label) => {
           const bare = String(authority ?? '').trim().replace(/^https?:\/\//iu, '').replace(/\/.*$/u, '')
-          if (bare === '') continue
+          if (bare === '') return
           const scheme = /^https:\/\//iu.test(authority) || (bare.toLowerCase() === pageHost && pageProto === 'https:') || /:443$/u.test(bare)
             ? 'https://'
             : 'http://'
-          pushEntry('信任主机', `${scheme}${bare}`, 'trusted')
+          pushEntry(label, `${scheme}${bare}`, 'trusted')
+        }
+        for (const authority of startupTrustedHosts) {
+          pushTrustedAuthority(authority, '启动参数')
+        }
+        for (const authority of trustedHosts) {
+          pushTrustedAuthority(authority, '信任主机')
         }
 
         const netAddrs = Array.isArray(snapshot?.networkAddresses) ? snapshot.networkAddresses : []
@@ -410,6 +431,7 @@ window.__ModuleLoader__.load({
         .drt-host-list { display: flex; flex-direction: column; gap: 6px; }
         .drt-host-row { display: flex; align-items: center; gap: 8px; background: var(--dsw-alias-bg-layer-2); border-radius: 6px; padding: 6px 8px 6px 10px; }
         .drt-host-text { flex: 1; min-width: 0; word-break: break-all; color: var(--dsw-alias-label-primary); font: 12px/18px var(--ds-font-family-code); }
+        .drt-host-source { flex: none; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 5px; padding: 1px 6px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 15px; }
         .drt-keyrow { display: flex; align-items: center; gap: 4px; background: var(--dsw-alias-bg-layer-2); border-radius: 8px; padding: 10px 12px; }
         .drt-secret-value { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--dsw-alias-label-secondary); font: 13px/20px var(--ds-font-family-code); letter-spacing: 0.06em; }
         .drt-icon-btn { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; cursor: pointer; border: 0.5px solid transparent; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-tertiary); }
@@ -496,8 +518,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'drt-card' },
           h('div', { className: 'drt-head' },
             h('div', { className: 'drt-title' }, '信任主机'),
-            h('span', { className: 'drt-badge', 'data-on': String(trustedHosts.length > 0) },
-              `${trustedHosts.length} 项`),
+            h('span', { className: 'drt-badge', 'data-on': String(totalTrustedCount > 0) },
+              `${totalTrustedCount} 项`),
           ),
 
           h('div', { className: 'drt-add-row' },
@@ -534,8 +556,15 @@ window.__ModuleLoader__.load({
 
           snapshot === undefined
             ? h('div', { className: 'drt-hint' }, '读取中…')
-            : trustedHosts.length > 0
+            : totalTrustedCount > 0
               ? h('div', { className: 'drt-host-list' },
+                  startupOnlyHosts.map(host => h('div', { key: `cli:${host}`, className: 'drt-host-row' },
+                    h('code', { className: 'drt-host-text' }, host),
+                    h('span', {
+                      className: 'drt-host-source',
+                      title: '来自启动参数 --trusted-host（只读），如需修改请调整启动命令或服务配置',
+                    }, '启动参数'),
+                  )),
                   trustedHosts.map(host => h('div', { key: host, className: 'drt-host-row' },
                     h('code', { className: 'drt-host-text' }, host),
                     h(IconButton, {
@@ -546,7 +575,15 @@ window.__ModuleLoader__.load({
                     }),
                   )),
                 )
-              : h('div', { className: 'drt-hint' }, '暂无自定义信任主机（回环地址与本机监听 IP 默认放行）。'),
+              : h('div', { className: 'drt-hint' },
+                  listenHost
+                    ? `暂无自定义信任主机（回环地址与当前监听 ${listenHost} 默认放行）。`
+                    : '暂无自定义信任主机（回环地址与本机监听 IP 默认放行）。'),
+
+          listenHost && totalTrustedCount > 0
+            ? h('div', { className: 'drt-hint' },
+                `此外，回环地址与当前监听 ${listenHost} 默认放行；标有「启动参数」的项来自 --trusted-host，为只读展示。`)
+            : null,
         ),
 
         h('div', { className: 'drt-card' },

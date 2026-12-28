@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+
+### Display launch-time `--trusted-host` authorities
+
+- Reads `--trusted-host` flags from DSH's `webStartup` service (with a `process.argv` fallback for older DSH builds) and exposes them as `startupTrustedHosts` in both the initial HTML snapshot and `GET /dsh-remote-token/data`.
+- Lists launch-time authorities in the **信任主机** tab with a read-only **启动参数** badge, alongside the current listening address (`--host`/`--port`), and includes them in **访问链接** on the **访问令牌** tab.
+- Preserves launch-time `--trusted-host` entries when hot-remounting `connection` after profile edits, preventing accidental lockout.
+
 ## 1.6.0
 
 ### Runs on DSH 0.4
