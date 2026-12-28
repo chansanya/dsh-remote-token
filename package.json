@@ -1,6 +1,6 @@
 {
   "name": "dsh-remote-token",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "type": "module",
   "description": "Show the current DeepSeek Harness Web login link in Settings, and set the public host / trusted hosts for a reverse-proxied deployment.",
   "repository": {
@@ -52,8 +52,8 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.1 || 4.0.2 || 4.0.4 || 4.0.5 || 4.1.0 || 4.2.1",
-    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-rc.1 <0.4.0-0"
+    "@deepseek-ai/cordis": "4.0.1 || 4.0.2 || 4.0.4 || 4.0.5 || 4.1.0 || 4.2.1 || 4.3.0",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -65,6 +65,6 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0"
   }
 }

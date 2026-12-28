@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0
+
+### Runs on DSH 0.4
+
+Extends `engines.dsh` and `peerDependencies` to include DSH `0.4.x` (`>=0.4.0-rc.1 <0.5.0-0`) and `@deepseek-ai/cordis` `4.3.0`. All Host and Client APIs used by the plugin (`webServer.register`, `webServer.tapIndex`, `webserver/entry-url`, `credentials`, `configEditor`, `ctx.loader`, and `settings.section`) remain compatible on DSH `0.4.0-rc.1`.
+
+### Removed FRP / `frpc` example tab; direct add/delete for trusted hosts
+
+- Removed the **FRP 接入** tab and `frpc` configuration snippet generation; the settings page now has two tabs: **访问令牌** and **信任主机**.
+- Existing `connection.trustedHosts` entries are preserved untouched across upgrades and treated as the single source of truth.
+- The **信任主机** tab now lists every configured authority with an inline delete action and an input to add new authorities (`host` or `host:port`, single or multiple) directly to `connection.trustedHosts`.
+- `GET /dsh-remote-token/token` now derives its redirect origin from the incoming request's validated `Host` header (falling back to the local origin), so every link listed under **访问链接** works directly.
+
 ## 1.5.1
 
 ### Explicit opt-in toggles for TCP and HTTP proxies
